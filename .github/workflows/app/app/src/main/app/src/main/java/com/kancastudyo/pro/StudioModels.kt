@@ -1,4 +1,4 @@
-package com.kancastudyo.pro
+import kotlinx.coroutines.delay
 
 import android.content.Context
 import org.json.JSONArray
