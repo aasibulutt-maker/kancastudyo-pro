@@ -73,10 +73,47 @@ data class ScriptCard(
     fun estimatedSeconds(): Int = ((wordCount() / 2.65) + 0.5).toInt().coerceIn(5, 30)
 }
 
+data class XrayReport(
+    val platform: String = "TikTok",
+    val handle: String = "",
+    val summary: String = "",
+    val whatWorked: String = "",
+    val whatFailed: String = "",
+    val dnaPatch: String = "",
+    val nextAction: String = "",
+    val updatedAt: Long = 0L
+)
+
+data class GlobalHit(
+    val id: String,
+    val sourceConcept: String,
+    val whyViral: String,
+    val coverText: String,
+    val hook: String,
+    val script: String,
+    val loopNote: String,
+    val pinnedComment: String
+) {
+    fun wordCount(): Int = script.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+    fun estimatedSeconds(): Int = ((wordCount() / 2.65) + 0.5).toInt().coerceIn(5, 30)
+
+    fun toScriptCard(): ScriptCard = ScriptCard(
+        id = "gl_${System.currentTimeMillis()}_${id.takeLast(4)}",
+        categoryId = StudioCategory.GLOBAL.id,
+        hook = hook,
+        coverText = coverText,
+        script = script,
+        loopNote = loopNote,
+        pinnedComment = pinnedComment
+    )
+}
+
 data class BrainConfig(
     val geminiKeys: String = "",
     val geminiModel: String = "gemini-2.5-flash",
     val groqKey: String = "",
+    val tiktokHandle: String = "",
+    val instagramHandle: String = "",
     val viralDna: String = "En çok tutan çizgim: 10-15 saniye, ilk 2 saniyede merak uyandıran net giriş, su/tuz/kibrit ritüelleri, 3 gün sessizlik, Ateş-Hava ve Su-Toprak tespitleri, doğal konuşma dili.",
     val brandMode: String = "Kişisel Stüdyo",
     val dmTemplate: String = "Selam {isim} yeni 12 saniyelik videoyu bıraktım özellikle son cümleye dikkat et mutlaka bak",
@@ -88,6 +125,8 @@ object StudioStorage {
     private const val PREFS = "kancastudyo_pro_prefs"
     private const val KEY_CONFIG = "brain_config"
     private const val KEY_CARDS = "saved_cards"
+    private const val KEY_XRAY_PREFIX = "xray_report_"
+    private const val KEY_GLOBAL_HITS = "global_hits"
 
     fun loadConfig(ctx: Context): BrainConfig {
         val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_CONFIG, null)
@@ -98,6 +137,8 @@ object StudioStorage {
                 geminiKeys = o.optString("geminiKeys", ""),
                 geminiModel = o.optString("geminiModel", "gemini-2.5-flash"),
                 groqKey = o.optString("groqKey", ""),
+                tiktokHandle = o.optString("tiktokHandle", ""),
+                instagramHandle = o.optString("instagramHandle", ""),
                 viralDna = o.optString("viralDna", BrainConfig().viralDna),
                 brandMode = o.optString("brandMode", "Kişisel Stüdyo"),
                 dmTemplate = o.optString("dmTemplate", BrainConfig().dmTemplate),
@@ -114,6 +155,8 @@ object StudioStorage {
             put("geminiKeys", cfg.geminiKeys)
             put("geminiModel", cfg.geminiModel)
             put("groqKey", cfg.groqKey)
+            put("tiktokHandle", cfg.tiktokHandle)
+            put("instagramHandle", cfg.instagramHandle)
             put("viralDna", cfg.viralDna)
             put("brandMode", cfg.brandMode)
             put("dmTemplate", cfg.dmTemplate)
@@ -121,6 +164,89 @@ object StudioStorage {
             put("broadcastDraft", cfg.broadcastDraft)
         }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_CONFIG, o.toString()).apply()
+    }
+
+    fun loadXray(ctx: Context, platform: String): XrayReport? {
+        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_XRAY_PREFIX + platform.lowercase(), null) ?: return null
+        return try {
+            val o = JSONObject(raw)
+            XrayReport(
+                platform = o.optString("platform", platform),
+                handle = o.optString("handle", ""),
+                summary = o.optString("summary", ""),
+                whatWorked = o.optString("whatWorked", ""),
+                whatFailed = o.optString("whatFailed", ""),
+                dnaPatch = o.optString("dnaPatch", ""),
+                nextAction = o.optString("nextAction", ""),
+                updatedAt = o.optLong("updatedAt", 0L)
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun saveXray(ctx: Context, report: XrayReport) {
+        val o = JSONObject().apply {
+            put("platform", report.platform)
+            put("handle", report.handle)
+            put("summary", report.summary)
+            put("whatWorked", report.whatWorked)
+            put("whatFailed", report.whatFailed)
+            put("dnaPatch", report.dnaPatch)
+            put("nextAction", report.nextAction)
+            put("updatedAt", report.updatedAt)
+        }
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_XRAY_PREFIX + report.platform.lowercase(), o.toString())
+            .apply()
+    }
+
+    fun loadGlobalHits(ctx: Context): List<GlobalHit> {
+        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_GLOBAL_HITS, null)
+            ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<GlobalHit>()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                list.add(
+                    GlobalHit(
+                        id = o.optString("id", "gh_$i"),
+                        sourceConcept = o.optString("sourceConcept", ""),
+                        whyViral = o.optString("whyViral", ""),
+                        coverText = o.optString("coverText", ""),
+                        hook = o.optString("hook", ""),
+                        script = o.optString("script", ""),
+                        loopNote = o.optString("loopNote", ""),
+                        pinnedComment = o.optString("pinnedComment", "")
+                    )
+                )
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveGlobalHits(ctx: Context, hits: List<GlobalHit>) {
+        val arr = JSONArray()
+        hits.take(30).forEach { h ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", h.id)
+                    put("sourceConcept", h.sourceConcept)
+                    put("whyViral", h.whyViral)
+                    put("coverText", h.coverText)
+                    put("hook", h.hook)
+                    put("script", h.script)
+                    put("loopNote", h.loopNote)
+                    put("pinnedComment", h.pinnedComment)
+                }
+            )
+        }
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_GLOBAL_HITS, arr.toString()).apply()
     }
 
     fun loadCards(ctx: Context): List<ScriptCard> {
@@ -174,6 +300,7 @@ object StudioStorage {
         val root = JSONObject()
         root.put("config", JSONObject(sp.getString(KEY_CONFIG, "{}") ?: "{}"))
         root.put("cards", JSONArray(sp.getString(KEY_CARDS, "[]") ?: "[]"))
+        root.put("globalHits", JSONArray(sp.getString(KEY_GLOBAL_HITS, "[]") ?: "[]"))
         return root.toString(2)
     }
 
@@ -183,6 +310,7 @@ object StudioStorage {
             val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             if (root.has("config")) sp.putString(KEY_CONFIG, root.getJSONObject("config").toString())
             if (root.has("cards")) sp.putString(KEY_CARDS, root.getJSONArray("cards").toString())
+            if (root.has("globalHits")) sp.putString(KEY_GLOBAL_HITS, root.getJSONArray("globalHits").toString())
             sp.apply()
             true
         } catch (_: Exception) {
