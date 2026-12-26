@@ -17,17 +17,36 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Organize project files
+        run: |
+          mkdir -p clean_project/app/src/main/java/com/kancastudyo/pro
+          find . -path ./clean_project -prune -o -name "gradle.properties" -type f -exec cp {} clean_project/gradle.properties \;
+          find . -path ./clean_project -prune -o -name "settings.gradle.kts" -type f -exec cp {} clean_project/settings.gradle.kts \;
+          for f in $(find . -path ./clean_project -prune -o -name "build.gradle.kts" -type f -print); do
+            if grep -q "namespace" "$f"; then
+              cp "$f" clean_project/app/build.gradle.kts
+            else
+              cp "$f" clean_project/build.gradle.kts
+            fi
+          done
+          find . -path ./clean_project -prune -o -name "AndroidManifest.xml" -type f -exec cp {} clean_project/app/src/main/AndroidManifest.xml \;
+          find . -path ./clean_project -prune -o -name "*.kt" -type f -exec cp {} clean_project/app/src/main/java/com/kancastudyo/pro/ \;
+          if [ -f clean_project/app/src/main/java/com/kancastudyo/pro/StudioScreens.kt ] && ! grep -q "import kotlinx.coroutines.launch" clean_project/app/src/main/java/com/kancastudyo/pro/StudioScreens.kt; then
+            sed -i 's/import kotlinx.coroutines.delay/import kotlinx.coroutines.delay\nimport kotlinx.coroutines.launch/' clean_project/app/src/main/java/com/kancastudyo/pro/StudioScreens.kt
+          fi
+          ls -la clean_project clean_project/app clean_project/app/src/main clean_project/app/src/main/java/com/kancastudyo/pro
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
       - name: Build Debug APK
-        working-directory: .github/workflows
+        working-directory: clean_project
         run: gradle assembleDebug --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: KancaStudyo-PRO-v1
-          path: .github/workflows/app/build/outputs/apk/debug/app-debug.apk
+          path: clean_project/app/build/outputs/apk/debug/app-debug.apk
