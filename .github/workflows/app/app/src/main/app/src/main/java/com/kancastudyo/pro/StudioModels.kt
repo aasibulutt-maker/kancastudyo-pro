@@ -1,4 +1,4 @@
-import kotlinx.coroutines.delay
+package com.kancastudyo.pro
 
 import android.content.Context
 import org.json.JSONArray
@@ -212,4 +212,38 @@ object StudioStorage {
         ScriptCard(
             id = "st_esma_1",
             categoryId = StudioCategory.ESMA.id,
-            hook = "Kapıların tıkandığını hissettiğin sabah bunu sakın atlama
+            hook = "Kapıların tıkandığını hissettiğin sabah bunu sakın atlama",
+            coverText = "SABAH KİLİT AÇAN ESMA",
+            script = "İşlerin tam olacakken son anda bozuluyorsa sabah evden çıkmadan önce avucunu açıp 21 kez Ya Fettah de derin bir nefes al zihnindeki tıkanıklık çözüldüğünde günün akışı gözle görülür şekilde değişir",
+            loopNote = "Nefes alırken kes, sakin ama net tonda bitir.",
+            pinnedComment = "Niyetini yoruma Ya Fettah yazarak mühürle"
+        ),
+        ScriptCard(
+            id = "st_ask_1",
+            categoryId = StudioCategory.ASK_BEREKET.id,
+            hook = "Sana soğuk davranan birine sakın uzun mesaj yazma",
+            coverText = "3 GÜN SESSİZLİK KURALI",
+            script = "Biri senden uzaklaşmaya başladıysa üzerine gittikçe daha çok kaçar tam üç gün boyunca hiçbir şey yazma hikaye gönderme enerjini tamamen kendine çek sessizliğin yarattığı boşluk onu mutlaka düşündürür",
+            loopNote = "Son kelimeyi fısıltıya yakın net bir tonla kes.",
+            pinnedComment = "3 gün dayanabilenler yoruma ben hazırım yazsın"
+        ),
+        ScriptCard(
+            id = "st_burc_1",
+            categoryId = StudioCategory.BURC.id,
+            hook = "Su ve toprak grupları bu hafta aynı hatayı tekrarlıyor",
+            coverText = "SU VE TOPRAK UYARISI",
+            script = "Yengeç Akrep Balık ve Boğa Başak Oğlaklar bu günlerde hak etmeyen birine ikinci şansı vermeye çok meyilli içinizdeki o garip huzursuzluk tesadüf değil kendi sınırını koruyan taraf bu hafta kazançlı çıkar",
+            loopNote = "Cümle biter bitmez başa saracak tempo kullan.",
+            pinnedComment = "Burcunu ve elementini yoruma bırak"
+        ),
+        ScriptCard(
+            id = "st_global_1",
+            categoryId = StudioCategory.GLOBAL.id,
+            hook = "Pencere kenarına bir gece bırakılan tuzlu su neden bu kadar konuşuluyor",
+            coverText = "GECE TUZLU SU SIRRI",
+            script = "Yurt dışında milyonlarca kişinin denediği o yöntem çok basit gece uyumadan önce bir bardak suya bir tutam kaya tuzu ve bozuk para koyup pencere kenarına bırak sabah parayı cüzdanına al zihinsel bereket algın tamamen değişiyor",
+            loopNote = "Başa saran loop ile videoyu aniden kes.",
+            pinnedComment = "Bu gece deneyecek olanlar kaydedip yoruma +1 bıraksın"
+        )
+    )
+}
