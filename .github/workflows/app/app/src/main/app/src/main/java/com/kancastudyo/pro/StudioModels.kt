@@ -1,0 +1,215 @@
+package com.kancastudyo.pro
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+enum class StudioCategory(
+    val id: String,
+    val shortLabel: String,
+    val fullTitle: String,
+    val accentHex: Long,
+    val promptHint: String
+) {
+    HAVAS(
+        id = "havas",
+        shortLabel = "Havas",
+        fullTitle = "Havas & Gizli Şifreler",
+        accentHex = 0xFF9D4EDD,
+        promptHint = "İsim harfleri, sayı titreşimleri, 3-6-9, 1-4-7, 2-5-8 gibi gizli kalıplar ve şaşırtıcı farkındalık şifreleri."
+    ),
+    RITUEL(
+        id = "rituel",
+        shortLabel = "Ritüel",
+        fullTitle = "Ritüeller & Su Enerjisi",
+        accentHex = 0xFF08D9D6,
+        promptHint = "Su aynası, pencere kenarında tuzlu su, yastık altı kağıt, üç kibrit nazar testi gibi özgün ve şaşırtıcı enerji çalışmaları."
+    ),
+    ESMA(
+        id = "esma",
+        shortLabel = "Esma",
+        fullTitle = "Esmalar & Dualar",
+        accentHex = 0xFFFFC93C,
+        promptHint = "Rızık, ferahlık, sabır ve ağırlık/nazar çözme odaklı kısa esma ve dua pratikleri (Ya Fettah, Ya Latif, Ya Rezzak gibi)."
+    ),
+    ASK_BEREKET(
+        id = "ask_bereket",
+        shortLabel = "Aşk",
+        fullTitle = "Zenginlik & Aşk Kalıpları",
+        accentHex = 0xFFFF2E63,
+        promptHint = "Soğuklukta geri çekilme, üç gün sessizlik, değerini koruma, tek taraflı emeği durdurma ve bereket kilidini açan net tespitler."
+    ),
+    BURC(
+        id = "burc",
+        shortLabel = "Burç",
+        fullTitle = "Burçlar & Elementler",
+        accentHex = 0xFF38BDF8,
+        promptHint = "Ateş-Hava ve Su-Toprak gruplarına göre keskin, doğrudan içine dokunan karakter ve dönem tespitleri."
+    ),
+    GLOBAL(
+        id = "global",
+        shortLabel = "Global",
+        fullTitle = "Global Viral Eşleştirme",
+        accentHex = 0xFF22C55E,
+        promptHint = "Dünyada milyonlarca izlenen kısa psikoloji, enerji, aura ve frekans kancalarını kullanıcının viral DNA'sına birebir Türkçe uyarla."
+    );
+
+    companion object {
+        fun byId(id: String): StudioCategory = values().firstOrNull { it.id == id } ?: HAVAS
+    }
+}
+
+data class ScriptCard(
+    val id: String,
+    val categoryId: String,
+    val hook: String,
+    val coverText: String,
+    val script: String,
+    val loopNote: String,
+    val pinnedComment: String,
+    val isFavorite: Boolean = false
+) {
+    fun wordCount(): Int = script.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+    fun estimatedSeconds(): Int = ((wordCount() / 2.65) + 0.5).toInt().coerceIn(5, 30)
+}
+
+data class BrainConfig(
+    val geminiKeys: String = "",
+    val geminiModel: String = "gemini-2.5-flash",
+    val groqKey: String = "",
+    val viralDna: String = "En çok tutan çizgim: 10-15 saniye, ilk 2 saniyede merak uyandıran net giriş, su/tuz/kibrit ritüelleri, 3 gün sessizlik, Ateş-Hava ve Su-Toprak tespitleri, doğal konuşma dili.",
+    val brandMode: String = "Kişisel Stüdyo",
+    val dmTemplate: String = "Selam {isim} yeni 12 saniyelik videoyu bıraktım özellikle son cümleye dikkat et mutlaka bak",
+    val dmNamesRaw: String = "",
+    val broadcastDraft: String = "Yeni 12 saniyelik video yayında bugün özellikle su enerjisi ve nazar detayı çok şaşırtıcı kaçırmayın"
+)
+
+object StudioStorage {
+    private const val PREFS = "kancastudyo_pro_prefs"
+    private const val KEY_CONFIG = "brain_config"
+    private const val KEY_CARDS = "saved_cards"
+
+    fun loadConfig(ctx: Context): BrainConfig {
+        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_CONFIG, null)
+            ?: return BrainConfig()
+        return try {
+            val o = JSONObject(raw)
+            BrainConfig(
+                geminiKeys = o.optString("geminiKeys", ""),
+                geminiModel = o.optString("geminiModel", "gemini-2.5-flash"),
+                groqKey = o.optString("groqKey", ""),
+                viralDna = o.optString("viralDna", BrainConfig().viralDna),
+                brandMode = o.optString("brandMode", "Kişisel Stüdyo"),
+                dmTemplate = o.optString("dmTemplate", BrainConfig().dmTemplate),
+                dmNamesRaw = o.optString("dmNamesRaw", ""),
+                broadcastDraft = o.optString("broadcastDraft", BrainConfig().broadcastDraft)
+            )
+        } catch (_: Exception) {
+            BrainConfig()
+        }
+    }
+
+    fun saveConfig(ctx: Context, cfg: BrainConfig) {
+        val o = JSONObject().apply {
+            put("geminiKeys", cfg.geminiKeys)
+            put("geminiModel", cfg.geminiModel)
+            put("groqKey", cfg.groqKey)
+            put("viralDna", cfg.viralDna)
+            put("brandMode", cfg.brandMode)
+            put("dmTemplate", cfg.dmTemplate)
+            put("dmNamesRaw", cfg.dmNamesRaw)
+            put("broadcastDraft", cfg.broadcastDraft)
+        }
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_CONFIG, o.toString()).apply()
+    }
+
+    fun loadCards(ctx: Context): List<ScriptCard> {
+        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_CARDS, null)
+        if (raw.isNullOrBlank()) return starterPack()
+        return try {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<ScriptCard>()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                list.add(
+                    ScriptCard(
+                        id = o.optString("id", "c_$i"),
+                        categoryId = o.optString("categoryId", "havas"),
+                        hook = o.optString("hook", ""),
+                        coverText = o.optString("coverText", ""),
+                        script = o.optString("script", ""),
+                        loopNote = o.optString("loopNote", ""),
+                        pinnedComment = o.optString("pinnedComment", ""),
+                        isFavorite = o.optBoolean("isFavorite", false)
+                    )
+                )
+            }
+            if (list.isEmpty()) starterPack() else list
+        } catch (_: Exception) {
+            starterPack()
+        }
+    }
+
+    fun saveCards(ctx: Context, cards: List<ScriptCard>) {
+        val arr = JSONArray()
+        cards.take(120).forEach { c ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", c.id)
+                    put("categoryId", c.categoryId)
+                    put("hook", c.hook)
+                    put("coverText", c.coverText)
+                    put("script", c.script)
+                    put("loopNote", c.loopNote)
+                    put("pinnedComment", c.pinnedComment)
+                    put("isFavorite", c.isFavorite)
+                }
+            )
+        }
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_CARDS, arr.toString()).apply()
+    }
+
+    fun exportAllJson(ctx: Context): String {
+        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val root = JSONObject()
+        root.put("config", JSONObject(sp.getString(KEY_CONFIG, "{}") ?: "{}"))
+        root.put("cards", JSONArray(sp.getString(KEY_CARDS, "[]") ?: "[]"))
+        return root.toString(2)
+    }
+
+    fun importAllJson(ctx: Context, jsonStr: String): Boolean {
+        return try {
+            val root = JSONObject(jsonStr.trim())
+            val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            if (root.has("config")) sp.putString(KEY_CONFIG, root.getJSONObject("config").toString())
+            if (root.has("cards")) sp.putString(KEY_CARDS, root.getJSONArray("cards").toString())
+            sp.apply()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun starterPack(): List<ScriptCard> = listOf(
+        ScriptCard(
+            id = "st_havas_1",
+            categoryId = StudioCategory.HAVAS.id,
+            hook = "Adında bu iki harf yan yanaysa enerjin hemen dağılır",
+            coverText = "ADINDAKİ GİZLİ ŞİFRE",
+            script = "Adında sesli harfler art arda geliyorsa ya da ismin 1 4 7 titreşimine düşüyorsa dışarıdaki insanların enerjisini sünger gibi çekersin akşam eve geldiğinde sebepsiz yorgunluk hissetmenin asıl sebebi budur",
+            loopNote = "Son kelimeyi keskin bitir, izleyici tekrar başa dönsün.",
+            pinnedComment = "İsminin ilk harfini yaz enerjisini hemen bakalım"
+        ),
+        ScriptCard(
+            id = "st_rituel_1",
+            categoryId = StudioCategory.RITUEL.id,
+            hook = "Üç sönmüş kibriti suya attığında ne olduğunu gördün mü",
+            coverText = "SUDAKİ NAZAR TESTİ",
+            script = "Bir bardak temiz suyun içine üç tane sönmüş kibrit bırak eğer kibritler birbirine çarpıp ortada toplanıyorsa üzerinde ciddi bir göz ağırlığı vardır suyu döküp yüzünü soğuk suyla yıka anında hafiflersin",
+            loopNote = "Ani bitiş yap, videoyu kaydedip denemek isteyecekler.",
+            pinnedComment = "Deneyenler kibritlerin nasıl durduğunu yoruma yazsın"
+        ),
+        ScriptCard(
+            id = "st_esma_1",
+            categoryId = StudioCategory.ESMA.id,
+            hook = "Kapıların tıkandığını hissettiğin sabah bunu sakın atlama
