@@ -1,6 +1,9 @@
 package com.kancastudyo.pro
 
+import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,17 +21,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 
 val BgDark = Color(0xFF0B0C10)
 val SurfaceCard = Color(0xFF151720)
@@ -37,6 +37,7 @@ val BorderLine = Color(0xFF252838)
 val AccentPink = Color(0xFFFF2E63)
 val AccentCyan = Color(0xFF08D9D6)
 val AccentGold = Color(0xFFFFC93C)
+val AccentGreen = Color(0xFF22C55E)
 val TextMain = Color(0xFFF4F5F8)
 val TextSub = Color(0xFF98A0B8)
 
@@ -50,6 +51,323 @@ private fun categoryIcon(cat: StudioCategory): ImageVector = when (cat) {
 }
 
 @Composable
+fun XrayRadarScreen(
+    config: BrainConfig,
+    selectedPlatform: String,
+    onSelectPlatform: (String) -> Unit,
+    currentReport: XrayReport?,
+    globalHits: List<GlobalHit>,
+    isAnalyzing: Boolean,
+    isHunting: Boolean,
+    isCloning: Boolean,
+    statusError: String?,
+    onUpdateConfig: (BrainConfig) -> Unit,
+    onRunXray: (List<Uri>, String) -> Unit,
+    onHuntGlobal: (String) -> Unit,
+    onSaveGlobalHitToStudio: (GlobalHit) -> Unit,
+    onCloneLink: (String) -> Unit
+) {
+    val ctx = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+
+    var selectedUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var xrayNote by remember { mutableStateOf("") }
+    var globalQuery by remember { mutableStateOf("") }
+    var cloneInput by remember { mutableStateOf("") }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            selectedUris = uris.take(4)
+            Toast.makeText(ctx, "${selectedUris.size} ekran görüntüsü seçildi", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val activeHandle = if (selectedPlatform == "TikTok") config.tiktokHandle else config.instagramHandle
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BgDark)
+            .verticalScroll(rememberScrollState())
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("Profil Röntgeni & Global Avcı", color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+
+        // Platform Seçimi
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("TikTok" to AccentPink, "Instagram" to AccentCyan).forEach { (plat, col) ->
+                val active = selectedPlatform == plat
+                Button(
+                    onClick = { onSelectPlatform(plat) },
+                    colors = ButtonDefaults.buttonColors(containerColor = if (active) col else SurfaceCard),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f).height(44.dp)
+                ) {
+                    Text(
+                        plat,
+                        color = if (active) (if (plat == "Instagram") Color.Black else Color.White) else TextSub,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                }
+            }
+        }
+
+        if (!statusError.isNullOrBlank()) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = AccentPink.copy(alpha = 0.14f)),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(statusError, color = AccentPink, fontSize = 12.sp, modifier = Modifier.padding(10.dp))
+            }
+        }
+
+        // BÖLÜM 1: Profil & Video Röntgeni (Ekran Görüntüsü Okuyucu)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().border(1.dp, BorderLine, RoundedCornerShape(14.dp))
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("1. $selectedPlatform Profil & İstatistik Röntgeni", color = AccentPink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(
+                    "Profilinin, videolarının veya beğeni/izlenme istatistiklerinin 1–4 ekran görüntüsünü seç. Hesabını riske atmadan hepsini okuyup tutan formülü Viral DNA'na işler.",
+                    color = TextSub,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp
+                )
+
+                OutlinedTextField(
+                    value = activeHandle,
+                    onValueChange = { v ->
+                        if (selectedPlatform == "TikTok") onUpdateConfig(config.copy(tiktokHandle = v))
+                        else onUpdateConfig(config.copy(instagramHandle = v))
+                    },
+                    label = { Text("$selectedPlatform @kullanıcıadın") },
+                    singleLine = true,
+                    colors = studioFieldColors(AccentPink),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { imagePicker.launch("image/*") },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).height(44.dp)
+                    ) {
+                        Icon(Icons.Rounded.Image, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (selectedUris.isEmpty()) "Ekran Görüntüsü Seç (1–4)" else "${selectedUris.size} Görsel Seçildi",
+                            color = AccentCyan,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (selectedUris.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { selectedUris = emptyList() },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.height(44.dp)
+                        ) {
+                            Text("Temizle", color = TextSub, fontSize = 11.sp)
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = xrayNote,
+                    onValueChange = { xrayNote = it },
+                    label = { Text("İsteğe bağlı soru (örn: son videolarım neden düştü?)") },
+                    singleLine = true,
+                    colors = studioFieldColors(AccentPink),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Button(
+                    onClick = { onRunXray(selectedUris, xrayNote) },
+                    enabled = !isAnalyzing,
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentPink),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(46.dp)
+                ) {
+                    if (isAnalyzing) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Profil & Videolar İnceleniyor...", color = Color.White, fontWeight = FontWeight.Bold)
+                    } else {
+                        Icon(Icons.Rounded.BarChart, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Profili & Videoları Röntgenle", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (currentReport != null && currentReport.summary.isNotBlank()) {
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(BorderLine))
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(BgDark)
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Text("$selectedPlatform Röntgen Raporu (DNA Güncellendi)", color = AccentCyan, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                        Text(currentReport.summary, color = TextMain, fontSize = 12.sp, lineHeight = 18.sp)
+                        if (currentReport.whatWorked.isNotBlank()) {
+                            Text("Tutan Formül: ${currentReport.whatWorked}", color = AccentGreen, fontSize = 12.sp, lineHeight = 17.sp)
+                        }
+                        if (currentReport.whatFailed.isNotBlank()) {
+                            Text("Düşüş Sebebi: ${currentReport.whatFailed}", color = AccentPink, fontSize = 12.sp, lineHeight = 17.sp)
+                        }
+                        if (currentReport.nextAction.isNotBlank()) {
+                            Text("Hemen Bunu Çek: ${currentReport.nextAction}", color = AccentGold, fontSize = 12.sp, fontWeight = FontWeight.Bold, lineHeight = 17.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        // BÖLÜM 2: Canlı Global Viral Avcısı ("Bunu Çek" Motoru)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().border(1.dp, BorderLine, RoundedCornerShape(14.dp))
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("2. Dünyadan Benzer Viral Avcısı (${globalHits.size})", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(
+                    "Senin profil röntgenine ve tarzına göre dünyada şu an milyonlarca izlenen benzer kurguları canlı web'den bulup 10–15 sn Türkçe karta çevirir.",
+                    color = TextSub,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp
+                )
+
+                OutlinedTextField(
+                    value = globalQuery,
+                    onValueChange = { globalQuery = it },
+                    label = { Text("Konu odağı (boşsa kendi profil tarzında arar)") },
+                    singleLine = true,
+                    colors = studioFieldColors(AccentCyan),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Button(
+                    onClick = { onHuntGlobal(globalQuery) },
+                    enabled = !isHunting,
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentCyan),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(46.dp)
+                ) {
+                    if (isHunting) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.Black)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Dünyada Tutanlar Taranıyor...", color = Color.Black, fontWeight = FontWeight.Bold)
+                    } else {
+                        Icon(Icons.Rounded.TravelExplore, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Dünyadan Benzer Viral Bul & Uyarla", color = Color.Black, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                globalHits.forEach { hit ->
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(BgDark)
+                            .border(1.dp, BorderLine, RoundedCornerShape(12.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                            Text(hit.coverText, color = AccentGreen, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                            Text("${hit.estimatedSeconds()} sn • ${hit.wordCount()} kel", color = AccentCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Text("Global Konsept: ${hit.sourceConcept}", color = AccentGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        if (hit.whyViral.isNotBlank()) {
+                            Text(hit.whyViral, color = TextSub, fontSize = 11.sp, lineHeight = 16.sp)
+                        }
+                        Text(hit.script, color = TextMain, fontSize = 13.sp, lineHeight = 19.sp)
+                        if (hit.pinnedComment.isNotBlank()) {
+                            Text("Sabit Yorum: ${hit.pinnedComment}", color = AccentCyan, fontSize = 11.sp)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { onSaveGlobalHitToStudio(hit) },
+                                colors = ButtonDefaults.buttonColors(containerColor = AccentGreen),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f).height(34.dp)
+                            ) {
+                                Text("Stüdyoya Kaydet", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(hit.script))
+                                    Toast.makeText(ctx, "Çekim metni kopyalandı", Toast.LENGTH_SHORT).show()
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f).height(34.dp)
+                            ) {
+                                Text("Metni Kopyala", color = TextMain, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // BÖLÜM 3: Tek Linkle Klonla
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().border(1.dp, BorderLine, RoundedCornerShape(14.dp))
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("3. Tek Link / Video Klonlayıcı", color = AccentGold, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                OutlinedTextField(
+                    value = cloneInput,
+                    onValueChange = { cloneInput = it },
+                    label = { Text("TikTok / Reels linki veya beğendiğin video özeti") },
+                    colors = studioFieldColors(AccentGold),
+                    minLines = 2,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = {
+                        if (cloneInput.isNotBlank()) onCloneLink(cloneInput)
+                    },
+                    enabled = !isCloning && cloneInput.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentGold),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().height(44.dp)
+                ) {
+                    if (isCloning) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.Black)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Kanca Sökülüyor...", color = Color.Black, fontWeight = FontWeight.Bold)
+                    } else {
+                        Icon(Icons.Rounded.Link, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Kancasını Sök & Stüdyoya Ekle", color = Color.Black, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun StudioWorkspaceScreen(
     selectedCategory: StudioCategory,
     onSelectCategory: (StudioCategory) -> Unit,
@@ -57,7 +375,7 @@ fun StudioWorkspaceScreen(
     isGenerating: Boolean,
     errorMessage: String?,
     onGenerate: (String) -> Unit,
-    onSendToPrompter: (ScriptCard) -> Unit,
+    onSendToBroadcast: (ScriptCard) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onDeleteCard: (String) -> Unit
 ) {
@@ -271,12 +589,16 @@ fun StudioWorkspaceScreen(
                         ScriptCardView(
                             card = card,
                             accent = Color(StudioCategory.byId(card.categoryId).accentHex),
-                            onPrompter = { onSendToPrompter(card) },
-                            onCopy = {
+                            onCopyScript = {
+                                clipboard.setText(AnnotatedString(card.script))
+                                Toast.makeText(ctx, "Okuma metni kopyalandı", Toast.LENGTH_SHORT).show()
+                            },
+                            onCopyFull = {
                                 val full = "KAPAK: ${card.coverText}\n\nMETİN:\n${card.script}\n\nSABİT YORUM: ${card.pinnedComment}"
                                 clipboard.setText(AnnotatedString(full))
-                                Toast.makeText(ctx, "Metin ve sabit yorum kopyalandı", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(ctx, "Kapak + metin + sabit yorum kopyalandı", Toast.LENGTH_SHORT).show()
                             },
+                            onBroadcast = { onSendToBroadcast(card) },
                             onToggleFav = { onToggleFavorite(card.id) },
                             onDelete = { onDeleteCard(card.id) }
                         )
@@ -291,8 +613,9 @@ fun StudioWorkspaceScreen(
 private fun ScriptCardView(
     card: ScriptCard,
     accent: Color,
-    onPrompter: () -> Unit,
-    onCopy: () -> Unit,
+    onCopyScript: () -> Unit,
+    onCopyFull: () -> Unit,
+    onBroadcast: () -> Unit,
     onToggleFav: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -362,27 +685,28 @@ private fun ScriptCardView(
 
             Box(Modifier.fillMaxWidth().height(1.dp).background(BorderLine))
 
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button(
-                    onClick = onPrompter,
+                    onClick = onCopyScript,
                     colors = ButtonDefaults.buttonColors(containerColor = AccentPink),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f).height(36.dp)
+                    modifier = Modifier.weight(1.1f).height(36.dp)
                 ) {
-                    Icon(Icons.Rounded.Subtitles, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("Prompter", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Metni Al", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(
-                    onClick = onCopy,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    onClick = onCopyFull,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.weight(1f).height(36.dp)
                 ) {
-                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = TextMain, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("Kopyala", color = TextMain, fontSize = 12.sp)
+                    Text("Tam Paket", color = TextMain, fontSize = 11.sp)
+                }
+                IconButton(onClick = onBroadcast, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Rounded.Send, contentDescription = "Duyuruya Aktar", tint = AccentCyan, modifier = Modifier.size(18.dp))
                 }
                 IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
                     Icon(Icons.Rounded.Delete, contentDescription = "Sil", tint = TextSub, modifier = Modifier.size(18.dp))
@@ -393,142 +717,8 @@ private fun ScriptCardView(
 }
 
 @Composable
-fun PrompterScreen(
-    scriptText: String,
-    onScriptChange: (String) -> Unit
-) {
-    val scrollState = rememberScrollState()
-    var isPlaying by remember { mutableStateOf(false) }
-    var speed by remember { mutableStateOf(2.4f) }
-    var fontSizeSp by remember { mutableStateOf(28f) }
-    var mirrored by remember { mutableStateOf(false) }
-    var editMode by remember { mutableStateOf(false) }
-
-    LaunchedEffect(isPlaying, speed) {
-        while (isPlaying) {
-            val next = scrollState.value + speed.toInt().coerceAtLeast(1)
-            if (next >= scrollState.maxValue && scrollState.maxValue > 0) {
-                isPlaying = false
-            } else {
-                scrollState.scrollTo(next)
-            }
-            delay(35)
-        }
-    }
-
-    Column(Modifier.fillMaxSize().background(Color.Black).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Text("Stüdyo Teleprompter", color = AccentCyan, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(
-                    onClick = { mirrored = !mirrored },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Icon(Icons.Rounded.Flip, contentDescription = null, tint = if (mirrored) AccentGold else TextMain, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Ayna", color = if (mirrored) AccentGold else TextMain, fontSize = 11.sp)
-                }
-                OutlinedButton(
-                    onClick = { editMode = !editMode; isPlaying = false },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text(if (editMode) "Okuma" else "Düzenle", color = AccentCyan, fontSize = 11.sp)
-                }
-            }
-        }
-
-        if (editMode) {
-            OutlinedTextField(
-                value = scriptText,
-                onValueChange = onScriptChange,
-                label = { Text("Okunacak metni düzenle") },
-                colors = studioFieldColors(AccentCyan),
-                modifier = Modifier.weight(1f).fillMaxWidth()
-            )
-        } else {
-            Box(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF07080C))
-                    .border(1.dp, BorderLine, RoundedCornerShape(14.dp))
-                    .padding(horizontal = 16.dp, vertical = 18.dp)
-            ) {
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .verticalScroll(scrollState)
-                        .graphicsLayer { scaleX = if (mirrored) -1f else 1f }
-                ) {
-                    Spacer(Modifier.height(40.dp))
-                    Text(
-                        text = scriptText.ifBlank { "Stüdyo sekmesinden herhangi bir kartta 'Prompter' butonuna bas veya sağ üstten metin ekle." },
-                        color = Color.White,
-                        fontSize = fontSizeSp.sp,
-                        lineHeight = (fontSizeSp * 1.42f).sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(220.dp))
-                }
-            }
-        }
-
-        Card(colors = CardDefaults.cardColors(containerColor = SurfaceCard), shape = RoundedCornerShape(14.dp)) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Hız", color = TextSub, fontSize = 12.sp, modifier = Modifier.width(44.dp))
-                    Slider(value = speed, onValueChange = { speed = it }, valueRange = 1f..8f, modifier = Modifier.weight(1f))
-                    Text("${speed.toInt()}x", color = AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Punto", color = TextSub, fontSize = 12.sp, modifier = Modifier.width(44.dp))
-                    Slider(value = fontSizeSp, onValueChange = { fontSizeSp = it }, valueRange = 18f..46f, modifier = Modifier.weight(1f))
-                    Text("${fontSizeSp.toInt()}", color = AccentGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { isPlaying = !isPlaying },
-                        colors = ButtonDefaults.buttonColors(containerColor = if (isPlaying) AccentGold else AccentPink),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1.4f).height(44.dp)
-                    ) {
-                        Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = null, tint = if (isPlaying) Color.Black else Color.White)
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isPlaying) "Duraklat" else "Başlat", color = if (isPlaying) Color.Black else Color.White, fontWeight = FontWeight.Bold)
-                    }
-                    OutlinedButton(
-                        onClick = { isPlaying = false; /* reset via key scroll */ },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f).height(44.dp)
-                    ) {
-                        val scope = rememberCoroutineScope()
-                        Row(
-                            Modifier.clickable {
-                                isPlaying = false
-                                scope.launch { scrollState.scrollTo(0) }
-                            },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = TextMain, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Başa Sar", color = TextMain, fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 fun BroadcastScreen(
     config: BrainConfig,
-    latestScript: String,
     isBusy: Boolean,
     onUpdateConfig: (BrainConfig) -> Unit,
     onGenerateBroadcast: () -> Unit
@@ -559,7 +749,6 @@ fun BroadcastScreen(
             fontSize = 12.sp
         )
 
-        // Bölüm 1: Yayın Kanalı & Hikaye Duyurusu
         Card(colors = CardDefaults.cardColors(containerColor = SurfaceCard), shape = RoundedCornerShape(14.dp)) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -598,7 +787,6 @@ fun BroadcastScreen(
             }
         }
 
-        // Bölüm 2: Kişiselleştirilmiş DM Kuyruğu
         Card(colors = CardDefaults.cardColors(containerColor = SurfaceCard), shape = RoundedCornerShape(14.dp)) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("2. Takipçi DM Kuyruğu ({isim} ile Kişisel)", color = AccentGold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -696,7 +884,6 @@ fun BrainSettingsScreen(
     ) {
         Text("Kişisel Yapay Zeka & Beyin Ayarları", color = TextMain, fontSize = 19.sp, fontWeight = FontWeight.Bold)
 
-        // Mod Seçimi
         Card(colors = CardDefaults.cardColors(containerColor = SurfaceCard), shape = RoundedCornerShape(14.dp)) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Stüdyo Profili", color = AccentGold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -716,10 +903,9 @@ fun BrainSettingsScreen(
             }
         }
 
-        // Viral DNA Hafızası
         Card(colors = CardDefaults.cardColors(containerColor = SurfaceCard), shape = RoundedCornerShape(14.dp)) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Viral DNA Hafızan (Yapay Zeka Bunu Baz Alır)", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text("Viral DNA Hafızan (Röntgen Otomatik Günceller)", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 OutlinedTextField(
                     value = config.viralDna,
                     onValueChange = { onUpdateConfig(config.copy(viralDna = it)) },
@@ -731,7 +917,6 @@ fun BrainSettingsScreen(
             }
         }
 
-        // API Motorları
         Card(colors = CardDefaults.cardColors(containerColor = SurfaceCard), shape = RoundedCornerShape(14.dp)) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Çoklu Yapay Zeka Kalkanı (Gemini + Groq)", color = AccentPink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -785,7 +970,6 @@ fun BrainSettingsScreen(
             }
         }
 
-        // Yedekleme & Geri Yükleme
         Card(colors = CardDefaults.cardColors(containerColor = SurfaceCard), shape = RoundedCornerShape(14.dp)) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Beyin & Arşiv Yedekleme (JSON)", color = AccentGold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
