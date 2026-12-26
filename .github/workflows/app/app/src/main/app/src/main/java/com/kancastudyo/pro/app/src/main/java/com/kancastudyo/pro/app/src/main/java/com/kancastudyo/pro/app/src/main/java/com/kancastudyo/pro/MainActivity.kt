@@ -9,10 +9,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Psychology
-import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -51,13 +51,23 @@ private fun KancaStudyoApp() {
     val scope = rememberCoroutineScope()
 
     var currentTab by remember { mutableStateOf(0) }
+    var selectedPlatform by remember { mutableStateOf("TikTok") }
     var selectedCategory by remember { mutableStateOf(StudioCategory.HAVAS) }
+
     var config by remember { mutableStateOf(StudioStorage.loadConfig(ctx)) }
     var cards by remember { mutableStateOf(StudioStorage.loadCards(ctx)) }
-    var prompterText by remember { mutableStateOf(cards.firstOrNull()?.script.orEmpty()) }
+    var tiktokXray by remember { mutableStateOf(StudioStorage.loadXray(ctx, "TikTok")) }
+    var instagramXray by remember { mutableStateOf(StudioStorage.loadXray(ctx, "Instagram")) }
+    var globalHits by remember { mutableStateOf(StudioStorage.loadGlobalHits(ctx)) }
+    var refBroadcastScript by remember { mutableStateOf(cards.firstOrNull()?.script.orEmpty()) }
+
+    var isAnalyzing by remember { mutableStateOf(false) }
+    var isHunting by remember { mutableStateOf(false) }
+    var isCloning by remember { mutableStateOf(false) }
+    var xrayError by remember { mutableStateOf<String?>(null) }
 
     var isGenerating by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var studioError by remember { mutableStateOf<String?>(null) }
     var isBroadcastBusy by remember { mutableStateOf(false) }
     var isTesting by remember { mutableStateOf(false) }
     var testStatus by remember { mutableStateOf("") }
@@ -72,13 +82,15 @@ private fun KancaStudyoApp() {
         StudioStorage.saveCards(ctx, newCards)
     }
 
+    val activeReport = if (selectedPlatform == "TikTok") tiktokXray else instagramXray
+
     Scaffold(
         containerColor = BgDark,
         bottomBar = {
             NavigationBar(containerColor = RailBg) {
                 val tabs = listOf(
-                    Triple(0, "Stüdyo", Icons.Rounded.Movie),
-                    Triple(1, "Prompter", Icons.Rounded.Subtitles),
+                    Triple(0, "Röntgen", Icons.Rounded.BarChart),
+                    Triple(1, "Stüdyo", Icons.Rounded.Movie),
                     Triple(2, "Toplu Mesaj", Icons.Rounded.Campaign),
                     Triple(3, "Beyin", Icons.Rounded.Psychology)
                 )
@@ -102,29 +114,98 @@ private fun KancaStudyoApp() {
     ) { innerPadding ->
         Box(Modifier.fillMaxSize().padding(innerPadding)) {
             when (currentTab) {
-                0 -> StudioWorkspaceScreen(
+                0 -> XrayRadarScreen(
+                    config = config,
+                    selectedPlatform = selectedPlatform,
+                    onSelectPlatform = { selectedPlatform = it; xrayError = null },
+                    currentReport = activeReport,
+                    globalHits = globalHits,
+                    isAnalyzing = isAnalyzing,
+                    isHunting = isHunting,
+                    isCloning = isCloning,
+                    statusError = xrayError,
+                    onUpdateConfig = { updateCfg(it) },
+                    onRunXray = { uris, note ->
+                        scope.launch {
+                            isAnalyzing = true
+                            xrayError = null
+                            val handle = if (selectedPlatform == "TikTok") config.tiktokHandle else config.instagramHandle
+                            val res = BrainEngine.analyzeProfileScreenshots(ctx, config, selectedPlatform, handle, uris, note)
+                            isAnalyzing = false
+                            res.onSuccess { rep ->
+                                StudioStorage.saveXray(ctx, rep)
+                                if (selectedPlatform == "TikTok") tiktokXray = rep else instagramXray = rep
+                                if (rep.dnaPatch.isNotBlank()) {
+                                    updateCfg(config.copy(viralDna = rep.dnaPatch))
+                                }
+                                Toast.makeText(ctx, "$selectedPlatform röntgeni hazır ve Viral DNA güncellendi!", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                xrayError = err.message ?: "Röntgen çıkarılamadı."
+                            }
+                        }
+                    },
+                    onHuntGlobal = { q ->
+                        scope.launch {
+                            isHunting = true
+                            xrayError = null
+                            val res = BrainEngine.huntGlobalVirals(config, selectedPlatform, q, activeReport?.summary.orEmpty())
+                            isHunting = false
+                            res.onSuccess { hits ->
+                                globalHits = hits
+                                StudioStorage.saveGlobalHits(ctx, hits)
+                                Toast.makeText(ctx, "${hits.size} global viral fikir hazır!", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                xrayError = err.message ?: "Global av başarısız."
+                            }
+                        }
+                    },
+                    onSaveGlobalHitToStudio = { hit ->
+                        updateCards(listOf(hit.toScriptCard()) + cards)
+                        selectedCategory = StudioCategory.GLOBAL
+                        Toast.makeText(ctx, "Stüdyo → Global bölümüne kaydedildi!", Toast.LENGTH_SHORT).show()
+                    },
+                    onCloneLink = { input ->
+                        scope.launch {
+                            isCloning = true
+                            xrayError = null
+                            val res = BrainEngine.cloneFromLink(config, input)
+                            isCloning = false
+                            res.onSuccess { card ->
+                                updateCards(listOf(card) + cards)
+                                selectedCategory = StudioCategory.GLOBAL
+                                currentTab = 1
+                                Toast.makeText(ctx, "Kanca söküldü ve Stüdyo'ya eklendi!", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                xrayError = err.message ?: "Link klonlanamadı."
+                            }
+                        }
+                    }
+                )
+
+                1 -> StudioWorkspaceScreen(
                     selectedCategory = selectedCategory,
-                    onSelectCategory = { selectedCategory = it; errorMessage = null },
+                    onSelectCategory = { selectedCategory = it; studioError = null },
                     cards = cards,
                     isGenerating = isGenerating,
-                    errorMessage = errorMessage,
+                    errorMessage = studioError,
                     onGenerate = { extra ->
                         scope.launch {
                             isGenerating = true
-                            errorMessage = null
+                            studioError = null
                             val res = BrainEngine.generateScripts(config, selectedCategory, extra)
                             isGenerating = false
                             res.onSuccess { generated ->
                                 updateCards(generated + cards)
                                 Toast.makeText(ctx, "${generated.size} yeni kart hazır!", Toast.LENGTH_SHORT).show()
                             }.onFailure { err ->
-                                errorMessage = err.message ?: "Üretim sırasında hata oluştu."
+                                studioError = err.message ?: "Üretim sırasında hata oluştu."
                             }
                         }
                     },
-                    onSendToPrompter = { card ->
-                        prompterText = card.script
-                        currentTab = 1
+                    onSendToBroadcast = { card ->
+                        refBroadcastScript = card.script
+                        currentTab = 2
+                        Toast.makeText(ctx, "Video metni duyuru masasına aktarıldı", Toast.LENGTH_SHORT).show()
                     },
                     onToggleFavorite = { id ->
                         updateCards(cards.map { if (it.id == id) it.copy(isFavorite = !it.isFavorite) else it })
@@ -134,20 +215,14 @@ private fun KancaStudyoApp() {
                     }
                 )
 
-                1 -> PrompterScreen(
-                    scriptText = prompterText,
-                    onScriptChange = { prompterText = it }
-                )
-
                 2 -> BroadcastScreen(
                     config = config,
-                    latestScript = prompterText,
                     isBusy = isBroadcastBusy,
                     onUpdateConfig = { updateCfg(it) },
                     onGenerateBroadcast = {
                         scope.launch {
                             isBroadcastBusy = true
-                            val res = BrainEngine.generateBroadcast(config, prompterText)
+                            val res = BrainEngine.generateBroadcast(config, refBroadcastScript)
                             isBroadcastBusy = false
                             res.onSuccess { text ->
                                 updateCfg(config.copy(broadcastDraft = text))
@@ -181,6 +256,7 @@ private fun KancaStudyoApp() {
                         if (ok) {
                             config = StudioStorage.loadConfig(ctx)
                             cards = StudioStorage.loadCards(ctx)
+                            globalHits = StudioStorage.loadGlobalHits(ctx)
                         }
                         ok
                     }
