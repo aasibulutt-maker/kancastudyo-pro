@@ -3,6 +3,7 @@ package com.kancastudyo.pro
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +16,86 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object BrainEngine {
+
+    suspend fun chatWithManager(
+        ctx: Context,
+        config: BrainConfig,
+        tiktokReport: XrayReport?,
+        instaReport: XrayReport?,
+        history: List<ChatMessage>,
+        userMessage: String,
+        mediaUri: Uri?
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val tiktokInfo = if (tiktokReport != null && (tiktokReport.summary.isNotBlank() || tiktokReport.viralScore > 0)) {
+            "TikTok (${config.tiktokHandle.ifBlank { tiktokReport.handle }}): Skor ${tiktokReport.viralScore}/100, Etkileşim %${"%.1f".format(tiktokReport.engagementRate)}, Özet: ${tiktokReport.summary.take(220)}"
+        } else {
+            "TikTok (${config.tiktokHandle.ifBlank { "Belirtilmedi" }}): Henüz röntgen yok."
+        }
+
+        val instaInfo = if (instaReport != null && (instaReport.summary.isNotBlank() || instaReport.viralScore > 0)) {
+            "Instagram (${config.instagramHandle.ifBlank { instaReport.handle }}): Skor ${instaReport.viralScore}/100, Etkileşim %${"%.1f".format(instaReport.engagementRate)}, Özet: ${instaReport.summary.take(220)}"
+        } else {
+            "Instagram (${config.instagramHandle.ifBlank { "Belirtilmedi" }}): Henüz röntgen yok."
+        }
+
+        val historyBlock = history.takeLast(12).joinToString("\n") { m ->
+            val role = if (m.isUser) "KULLANICI" else "YÖNETİCİ"
+            val att = if (m.attachmentLabel.isNotBlank()) " [${m.attachmentLabel}]" else ""
+            "$role$att: ${m.text}"
+        }
+
+        val mediaParts = mutableListOf<Pair<String, String>>()
+        var mediaNote = ""
+        if (mediaUri != null) {
+            val mime = ctx.contentResolver.getType(mediaUri).orEmpty().lowercase()
+            if (mime.startsWith("video/")) {
+                val smallVideo = encodeVideoIfSmall(ctx, mediaUri)
+                if (smallVideo != null) {
+                    mediaParts.add("video/mp4" to smallVideo)
+                    mediaNote = "Kullanıcı bir VİDEO ekledi. Videonun ilk 2 saniyesini, ses tonunu, ışığını, kadrajını, temposunu ve bitişini inceleyip tutar mı/tutmaz mı, neresi eksik ve nasıl düzeltilir net söyle."
+                } else {
+                    val frames = extractVideoFramesBase64(ctx, mediaUri)
+                    frames.forEach { mediaParts.add("image/jpeg" to it) }
+                    mediaNote = "Kullanıcı büyük bir video ekledi, videonun kritik saniyelerinden ${frames.size} kare çıkarıldı. Görsel akış, kadraj, ışık ve kapak/yazı yerleşimi açısından eksikleri ve tutma potansiyelini net yorumla."
+                }
+            } else {
+                encodeUriToBase64Jpeg(ctx, mediaUri)?.let {
+                    mediaParts.add("image/jpeg" to it)
+                    mediaNote = "Kullanıcı bir GÖRSEL / EKRAN GÖRÜNTÜSÜ ekledi. İçindeki sayıları, başlıkları ve detayları okuyup doğrudan aksiyona dönük yorum yap."
+                }
+            }
+        }
+
+        val prompt = """
+Sen kullanıcının özel TikTok ve Instagram Sosyal Medya Yöneticisi, içerik stratejisti ve büyüme koçusun.
+Kullanıcıyla birebir, samimi, net, lafı dolandırmayan, gerçekçi ve çözüm odaklı Türkçe konuş.
+
+KULLANICI PROFİL BİLGİLERİ:
+- Viral DNA: ${config.viralDna}
+- $tiktokInfo
+- $instaInfo
+
+KURALLAR:
+1. Boş motivasyon, uzun süslü girişler veya robotik kalıplar yazma; doğrudan işe yarayan strateji, kanca, kurgu veya büyüme önerisi ver.
+2. Kullanıcı istemedikçe rastgele yorum paketi üretme.
+3. Kesin gelecek kehaneti veya fal iddiası kullanma; kullanıcının doğal konuşma dili ve 10-15 sn (25-42 kelime) kısa video ritmine sadık kal.
+${if (mediaNote.isNotBlank()) "4. $mediaNote" else ""}
+
+SON SOHBET GEÇMİŞİ:
+${historyBlock.ifBlank { "(İlk mesaj)" }}
+
+KULLANICININ YENİ MESAJI:
+${userMessage.ifBlank { "Eklediğim medyayı inceleyip eksiklerini ve tutma potansiyelini yorumla." }}
+
+YÖNETİCİ YANITI:
+        """.trimIndent()
+
+        if (mediaParts.isNotEmpty()) {
+            callGeminiMedia(config, prompt, mediaParts)
+        } else {
+            callAi(config, prompt, useGoogleSearch = false)
+        }
+    }
 
     suspend fun analyzeProfileScreenshots(
         ctx: Context,
@@ -62,7 +143,7 @@ Yanıtını SADECE geçerli bir JSON objesi olarak ver (markdown bloğu veya eks
         """.trimIndent()
 
         val rawRes = if (base64List.isNotEmpty()) {
-            callGeminiVision(config, prompt, base64List)
+            callGeminiMedia(config, prompt, base64List.map { "image/jpeg" to it })
         } else {
             callAi(config, prompt, useGoogleSearch = false)
         }
@@ -244,27 +325,27 @@ Referans video metni: ${refScript.ifBlank { "Su enerjisi, nazar farkındalığı
     suspend fun testConnection(config: BrainConfig): Result<String> =
         callAi(config, "Sadece şu iki kelimeyi yaz: STÜDYO HAZIR", useGoogleSearch = false)
 
-    private suspend fun callGeminiVision(
+    private suspend fun callGeminiMedia(
         config: BrainConfig,
         prompt: String,
-        imagesBase64: List<String>
+        mediaParts: List<Pair<String, String>>
     ): Result<String> = withContext(Dispatchers.IO) {
         val keys = parseKeys(config.geminiKeys)
         if (keys.isEmpty()) {
-            return@withContext Result.failure(Exception("Görsel profil röntgeni için Beyin sekmesine en az 1 Gemini API anahtarı girmelisin."))
+            return@withContext Result.failure(Exception("Görsel/video analizi için Beyin sekmesine en az 1 Gemini API anahtarı girmelisin."))
         }
         val primary = config.geminiModel.trim().ifEmpty { "gemini-2.5-flash" }.removePrefix("models/")
-        var lastErr = "Görsel analiz başarısız."
+        var lastErr = "Medya analizi başarısız."
 
         for (key in keys) {
             val models = listOf(primary, "gemini-flash-latest", "gemini-flash-lite-latest").distinct()
             for (m in models) {
-                val (code, body) = postGemini(key, m, prompt, imagesBase64, useGoogleSearch = false)
+                val (code, body) = postGemini(key, m, prompt, mediaParts, useGoogleSearch = false)
                 if (code in 200..299) {
                     val out = extractGeminiText(body)
                     if (out.isNotEmpty()) return@withContext Result.success(out)
                 }
-                lastErr = "Gemini Görsel ($code): ${extractError(body)}"
+                lastErr = "Gemini Medya ($code): ${extractError(body)}"
                 if (code == 401 || code == 403) break
                 delay(300)
             }
@@ -321,7 +402,7 @@ Referans video metni: ${refScript.ifBlank { "Su enerjisi, nazar farkındalığı
         apiKey: String,
         model: String,
         prompt: String,
-        imagesBase64: List<String>,
+        mediaParts: List<Pair<String, String>>,
         useGoogleSearch: Boolean
     ): Pair<Int, String> {
         return try {
@@ -329,18 +410,18 @@ Referans video metni: ${refScript.ifBlank { "Su enerjisi, nazar farkındalığı
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 25000
-                readTimeout = 75000
+                readTimeout = 90000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             }
             val parts = JSONArray()
             parts.put(JSONObject().put("text", prompt))
-            imagesBase64.forEach { b64 ->
+            mediaParts.forEach { (mime, b64) ->
                 parts.put(
                     JSONObject().put(
                         "inline_data",
                         JSONObject()
-                            .put("mime_type", "image/jpeg")
+                            .put("mime_type", mime)
                             .put("data", b64)
                     )
                 )
@@ -398,12 +479,8 @@ Referans video metni: ${refScript.ifBlank { "Su enerjisi, nazar farkındalığı
         }
     }
 
-    private fun encodeUriToBase64Jpeg(ctx: Context, uri: Uri): String? {
+    private fun compressBitmapToBase64(rawBitmap: Bitmap): String? {
         return try {
-            val rawBitmap = ctx.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream)
-            } ?: return null
-
             val maxSide = 1080
             val w = rawBitmap.width
             val h = rawBitmap.height
@@ -413,16 +490,68 @@ Referans video metni: ${refScript.ifBlank { "Su enerjisi, nazar farkındalığı
             } else {
                 rawBitmap
             }
-
             val baos = ByteArrayOutputStream()
-            target.compress(Bitmap.CompressFormat.JPEG, 78, baos)
+            target.compress(Bitmap.CompressFormat.JPEG, 76, baos)
             if (target !== rawBitmap) target.recycle()
-            rawBitmap.recycle()
-
             Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun encodeUriToBase64Jpeg(ctx: Context, uri: Uri): String? {
+        return try {
+            val rawBitmap = ctx.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream)
+            } ?: return null
+            val b64 = compressBitmapToBase64(rawBitmap)
+            rawBitmap.recycle()
+            b64
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun encodeVideoIfSmall(ctx: Context, uri: Uri, maxBytes: Int = 9 * 1024 * 1024): String? {
+        return try {
+            ctx.contentResolver.openInputStream(uri)?.use { input ->
+                val baos = ByteArrayOutputStream()
+                val buf = ByteArray(16384)
+                var total = 0
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) return null
+                    baos.write(buf, 0, read)
+                }
+                Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun extractVideoFramesBase64(ctx: Context, uri: Uri): List<String> {
+        val frames = mutableListOf<String>()
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(ctx, uri)
+            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 10000L
+            val points = listOf(0.08, 0.32, 0.60, 0.88)
+            for (p in points) {
+                val timeUs = (durationMs * p * 1000.0).toLong().coerceAtLeast(0L)
+                val bmp = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                if (bmp != null) {
+                    compressBitmapToBase64(bmp)?.let { frames.add(it) }
+                    bmp.recycle()
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            try { retriever.release() } catch (_: Exception) {}
+        }
+        return frames
     }
 
     private fun extractGeminiText(body: String): String {
