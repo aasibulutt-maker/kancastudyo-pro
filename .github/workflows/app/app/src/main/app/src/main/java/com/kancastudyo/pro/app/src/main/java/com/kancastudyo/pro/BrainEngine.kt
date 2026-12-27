@@ -30,8 +30,8 @@ object BrainEngine {
         }
 
         val prompt = """
-Sen profesyonel bir $platform büyüme analisti ve kısa video stratejistisin.
-Sana verilen ekran görüntülerindeki (profil ızgarası, video izlenmeleri, beğeniler, kapak başlıkları, analitik/erişim grafikleri) tüm sayıları ve kalıpları tek tek incele.
+Sen profesyonel bir $platform büyüme analisti ve veri stratejistisin.
+Sana verilen ekran görüntülerindeki (profil ızgarası, takipçi sayısı, video izlenmeleri, beğeniler, yorumlar, kaydetme/paylaşım sayıları, kapak başlıkları) TÜM sayısal verileri tek tek oku ve gerçek ortalama değerleri çıkar.
 
 PLATFORM: $platform
 HESAP: ${handle.ifBlank { "Belirtilmedi" }}
@@ -39,25 +39,32 @@ MEVCUT VİRAL DNA: ${config.viralDna}
 EK NOT: ${extraNote.ifBlank { "Yok" }}
 
 GÖREVİN:
-1. Hangi videoların/kapakların/konuların patladığını (yüksek izlenme/beğeni/kaydetme) somut olarak tespit et.
-2. Düşük izlenen videoların neden düştüğünü (kapak, uzunluk, kanca zayıflığı, konu kayması) net söyle.
-3. Bu hesaba özel güncellenmiş 2-3 cümlelik net bir "Viral DNA" özeti çıkar.
-4. "Hemen bugün ilk neyi çekmelisin?" sorusuna tek net öneri ver.
+1. Ekranda görünen takipçi sayısını ve son videoların ortalama izlenme, beğeni, yorum, kaydetme/paylaşım sayılarını tam sayı (integer) olarak çıkar (görünmeyenleri mantıklı 0 bırak).
+2. Kanca gücünü (hookScore: 1-100), elde tutma/izlenme gücünü (retentionScore: 1-100) ve büyüme ivmesini (growthScore: 1-100) gerçekçi puanla.
+3. Hangi videoların patladığını, hangilerinin neden düştüğünü, güncellenmiş Viral DNA'yı ve bugün ilk çekilecek videoyu yaz.
 
 Yanıtını SADECE geçerli bir JSON objesi olarak ver (markdown bloğu veya ekstra metin yazma):
 {
-  "summary": "Genel profil ve izlenme/beğeni röntgeni (3-4 net cümle)",
-  "whatWorked": "Tutan videoların ortak formülü (madde veya kısa net cümleler)",
-  "whatFailed": "Düşen videolardaki temel hata ve kaçınılacaklar",
-  "dnaPatch": "Yapay zekanın bundan sonra baz alacağı kısa Viral DNA formülü",
-  "nextAction": "Bugün ilk çekilmesi gereken 10-15 saniyelik video fikri"
+  "followers": 1200,
+  "avgViews": 15400,
+  "avgLikes": 820,
+  "avgComments": 45,
+  "avgSaves": 190,
+  "hookScore": 84,
+  "retentionScore": 78,
+  "growthScore": 82,
+  "summary": "Genel profil ve sayısal röntgen (3-4 net cümle)",
+  "whatWorked": "Tutan videoların ortak formülü",
+  "whatFailed": "Düşen videolardaki temel hata",
+  "dnaPatch": "Güncel kısa Viral DNA formülü",
+  "nextAction": "Bugün ilk çekilmesi gereken 10-15 sn video fikri"
 }
         """.trimIndent()
 
         val rawRes = if (base64List.isNotEmpty()) {
             callGeminiVision(config, prompt, base64List)
         } else {
-            callAi(config, prompt, useGoogleSearch = true)
+            callAi(config, prompt, useGoogleSearch = false)
         }
 
         if (rawRes.isFailure) {
@@ -83,7 +90,7 @@ Yanıtını SADECE geçerli bir JSON objesi olarak ver (markdown bloğu veya eks
 
         val prompt = """
 Sen global viral avcısı ve 10-15 saniyelik kısa video stratejistisin.
-Web'deki güncel global TikTok, Instagram Reels ve YouTube Shorts trendlerinden yararlanarak kullanıcının tarzına tam uyan 4 adet "Bunu Hemen Çek" kartı çıkar.
+Güncel global TikTok, Instagram Reels ve YouTube Shorts trendlerinden yararlanarak kullanıcının tarzına tam uyan 4 adet "Bunu Hemen Çek" kartı çıkar.
 
 HEDEF PLATFORM: $platform
 KULLANICI VİRAL DNA'SI: ${config.viralDna}
@@ -110,7 +117,7 @@ JSON ŞEMASI:
 ]
         """.trimIndent()
 
-        val rawRes = callAi(config, prompt, useGoogleSearch = true)
+        val rawRes = callAi(config, prompt, useGoogleSearch = false)
         if (rawRes.isFailure) {
             return@withContext Result.failure(rawRes.exceptionOrNull() ?: Exception("Global av başarısız."))
         }
@@ -129,7 +136,7 @@ JSON ŞEMASI:
     ): Result<ScriptCard> = withContext(Dispatchers.IO) {
         val prompt = """
 Aşağıdaki TikTok / Instagram Reels linkini veya video açıklamasını incele.
-İçindeki kanca yapısını, merak boşluğunu ve izlenme psikolojisini çöz; ama kopya çekmeden kullanıcının kendi tarzına ve Viral DNA'sına uygun, yepyeni bir 10-15 saniyelik (25-42 kelime) Türkçe çekim kartına dönüştür.
+İçindeki kanca yapısını, merak boşluğunu ve izlenme psikolojisini çöz; kullanıcının kendi tarzına ve Viral DNA'sına uygun, yepyeni bir 10-15 saniyelik (25-42 kelime) Türkçe çekim kartına dönüştür.
 
 GİRDİ (LİNK VEYA VİDEO ÖZETİ): $linkOrDesc
 KULLANICI VİRAL DNA'SI: ${config.viralDna}
@@ -147,7 +154,7 @@ KURALLAR:
 }
         """.trimIndent()
 
-        val rawRes = callAi(config, prompt, useGoogleSearch = true)
+        val rawRes = callAi(config, prompt, useGoogleSearch = false)
         if (rawRes.isFailure) {
             return@withContext Result.failure(rawRes.exceptionOrNull() ?: Exception("Link klonlanamadı."))
         }
@@ -197,7 +204,7 @@ JSON ŞEMASI:
 ]
         """.trimIndent()
 
-        val rawRes = callAi(config, prompt, useGoogleSearch = (category == StudioCategory.GLOBAL))
+        val rawRes = callAi(config, prompt, useGoogleSearch = false)
         if (rawRes.isFailure) return@withContext Result.failure(rawRes.exceptionOrNull() ?: Exception("Bilinmeyen hata"))
 
         val text = rawRes.getOrNull().orEmpty()
@@ -282,16 +289,7 @@ Referans video metni: ${refScript.ifBlank { "Su enerjisi, nazar farkındalığı
                     val out = extractGeminiText(body)
                     if (out.isNotEmpty()) return@withContext Result.success(out)
                 }
-                if (useGoogleSearch && code == 400) {
-                    val (code2, body2) = postGemini(key, m, prompt, emptyList(), useGoogleSearch = false)
-                    if (code2 in 200..299) {
-                        val out2 = extractGeminiText(body2)
-                        if (out2.isNotEmpty()) return@withContext Result.success(out2)
-                    }
-                    lastErr = "Gemini ($code2): ${extractError(body2)}"
-                } else {
-                    lastErr = "Gemini ($code): ${extractError(body)}"
-                }
+                lastErr = "Gemini ($code): ${extractError(body)}"
                 if (code == 401 || code == 403) break
                 delay(280)
             }
@@ -299,7 +297,7 @@ Referans video metni: ${refScript.ifBlank { "Su enerjisi, nazar farkındalığı
 
         val cleanGroq = config.groqKey.trim()
         if (cleanGroq.length > 10) {
-            for (gm in listOf("llama-3.3-70b-versatile", "llama-3.1-8b-instant")) {
+            for (gm in listOf("llama-3.3-70b-versatile", "qwen/qwen3-32b")) {
                 val (code, body) = postGroq(cleanGroq, gm, prompt)
                 if (code in 200..299) {
                     val out = extractGroqText(body)
@@ -476,6 +474,27 @@ Referans video metni: ${refScript.ifBlank { "Su enerjisi, nazar farkındalığı
                 return XrayReport(platform = platform, handle = handle, summary = raw.take(600), updatedAt = now)
             }
             val o = JSONObject(raw.substring(start, end + 1))
+            val followers = o.optLong("followers", 0L).coerceAtLeast(0L)
+            val avgViews = o.optLong("avgViews", 0L).coerceAtLeast(0L)
+            val avgLikes = o.optLong("avgLikes", 0L).coerceAtLeast(0L)
+            val avgComments = o.optLong("avgComments", 0L).coerceAtLeast(0L)
+            val avgSaves = o.optLong("avgSaves", 0L).coerceAtLeast(0L)
+            val aiHook = o.optInt("hookScore", 0)
+            val aiRet = o.optInt("retentionScore", 0)
+            val aiGrowth = o.optInt("growthScore", 0)
+
+            val calc = MetricsCalculator.compute(
+                platform = platform,
+                followers = followers,
+                avgViews = avgViews,
+                avgLikes = avgLikes,
+                avgComments = avgComments,
+                avgSaves = avgSaves,
+                aiHook = aiHook,
+                aiRetention = aiRet,
+                aiGrowth = aiGrowth
+            )
+
             XrayReport(
                 platform = platform,
                 handle = handle,
@@ -484,6 +503,18 @@ Referans video metni: ${refScript.ifBlank { "Su enerjisi, nazar farkındalığı
                 whatFailed = o.optString("whatFailed", "").trim(),
                 dnaPatch = o.optString("dnaPatch", "").trim(),
                 nextAction = o.optString("nextAction", "").trim(),
+                followers = followers,
+                avgViews = avgViews,
+                avgLikes = avgLikes,
+                avgComments = avgComments,
+                avgSaves = avgSaves,
+                engagementRate = calc.engagementRate,
+                viewToFollowerRatio = calc.viewToFollowerRatio,
+                viralScore = calc.viralScore,
+                hookScore = calc.hookScore,
+                retentionScore = calc.retentionScore,
+                growthScore = calc.growthScore,
+                verdictLabel = calc.verdictLabel,
                 updatedAt = now
             )
         } catch (_: Exception) {
