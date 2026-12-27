@@ -74,6 +74,14 @@ data class ScriptCard(
     fun estimatedSeconds(): Int = ((wordCount() / 2.65) + 0.5).toInt().coerceIn(5, 30)
 }
 
+data class ChatMessage(
+    val id: String,
+    val isUser: Boolean,
+    val text: String,
+    val attachmentLabel: String = "",
+    val timestamp: Long = System.currentTimeMillis()
+)
+
 data class XrayReport(
     val platform: String = "TikTok",
     val handle: String = "",
@@ -216,6 +224,7 @@ object StudioStorage {
     private const val KEY_CARDS = "saved_cards"
     private const val KEY_XRAY_PREFIX = "xray_report_"
     private const val KEY_GLOBAL_HITS = "global_hits"
+    private const val KEY_CHAT = "manager_chat_history"
 
     fun loadConfig(ctx: Context): BrainConfig {
         val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_CONFIG, null)
@@ -253,6 +262,46 @@ object StudioStorage {
             put("broadcastDraft", cfg.broadcastDraft)
         }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_CONFIG, o.toString()).apply()
+    }
+
+    fun loadChatHistory(ctx: Context): List<ChatMessage> {
+        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_CHAT, null)
+            ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<ChatMessage>()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                list.add(
+                    ChatMessage(
+                        id = o.optString("id", "m_$i"),
+                        isUser = o.optBoolean("isUser", true),
+                        text = o.optString("text", ""),
+                        attachmentLabel = o.optString("attachmentLabel", ""),
+                        timestamp = o.optLong("timestamp", 0L)
+                    )
+                )
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveChatHistory(ctx: Context, messages: List<ChatMessage>) {
+        val arr = JSONArray()
+        messages.takeLast(60).forEach { m ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", m.id)
+                    put("isUser", m.isUser)
+                    put("text", m.text)
+                    put("attachmentLabel", m.attachmentLabel)
+                    put("timestamp", m.timestamp)
+                }
+            )
+        }
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_CHAT, arr.toString()).apply()
     }
 
     fun loadXray(ctx: Context, platform: String): XrayReport? {
@@ -414,6 +463,7 @@ object StudioStorage {
         root.put("config", JSONObject(sp.getString(KEY_CONFIG, "{}") ?: "{}"))
         root.put("cards", JSONArray(sp.getString(KEY_CARDS, "[]") ?: "[]"))
         root.put("globalHits", JSONArray(sp.getString(KEY_GLOBAL_HITS, "[]") ?: "[]"))
+        root.put("chat", JSONArray(sp.getString(KEY_CHAT, "[]") ?: "[]"))
         return root.toString(2)
     }
 
@@ -424,6 +474,7 @@ object StudioStorage {
             if (root.has("config")) sp.putString(KEY_CONFIG, root.getJSONObject("config").toString())
             if (root.has("cards")) sp.putString(KEY_CARDS, root.getJSONArray("cards").toString())
             if (root.has("globalHits")) sp.putString(KEY_GLOBAL_HITS, root.getJSONArray("globalHits").toString())
+            if (root.has("chat")) sp.putString(KEY_CHAT, root.getJSONArray("chat").toString())
             sp.apply()
             true
         } catch (_: Exception) {
