@@ -3,6 +3,7 @@ package com.kancastudyo.pro
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 enum class StudioCategory(
     val id: String,
@@ -81,8 +82,96 @@ data class XrayReport(
     val whatFailed: String = "",
     val dnaPatch: String = "",
     val nextAction: String = "",
+    val followers: Long = 0L,
+    val avgViews: Long = 0L,
+    val avgLikes: Long = 0L,
+    val avgComments: Long = 0L,
+    val avgSaves: Long = 0L,
+    val engagementRate: Double = 0.0,
+    val viewToFollowerRatio: Double = 0.0,
+    val viralScore: Int = 0,
+    val hookScore: Int = 0,
+    val retentionScore: Int = 0,
+    val growthScore: Int = 0,
+    val verdictLabel: String = "HAZIR",
     val updatedAt: Long = 0L
 )
+
+data class CalculatedMetrics(
+    val engagementRate: Double,
+    val viewToFollowerRatio: Double,
+    val viralScore: Int,
+    val hookScore: Int,
+    val retentionScore: Int,
+    val growthScore: Int,
+    val verdictLabel: String
+)
+
+object MetricsCalculator {
+    fun compute(
+        platform: String,
+        followers: Long,
+        avgViews: Long,
+        avgLikes: Long,
+        avgComments: Long,
+        avgSaves: Long,
+        aiHook: Int = 0,
+        aiRetention: Int = 0,
+        aiGrowth: Int = 0
+    ): CalculatedMetrics {
+        val safeViews = avgViews.coerceAtLeast(1L).toDouble()
+        val safeFollowers = followers.coerceAtLeast(1L).toDouble()
+        val isInsta = platform.equals("Instagram", ignoreCase = true)
+
+        val weightedActions = if (isInsta) {
+            avgLikes + (avgComments * 2.5) + (avgSaves * 3.5)
+        } else {
+            avgLikes + (avgComments * 2.0) + (avgSaves * 3.0)
+        }
+
+        val er = if (avgViews > 0) ((weightedActions / safeViews) * 100.0).coerceIn(0.0, 100.0) else 0.0
+        val vfr = if (followers > 0 && avgViews > 0) (avgViews.toDouble() / safeFollowers) else 0.0
+
+        val erPoints = if (isInsta) (er / 10.0 * 40.0).coerceIn(0.0, 40.0) else (er / 12.0 * 40.0).coerceIn(0.0, 40.0)
+        val vfrPoints = if (isInsta) (vfr / 2.5 * 35.0).coerceIn(0.0, 35.0) else (vfr / 4.0 * 35.0).coerceIn(0.0, 35.0)
+        val saveRate = if (avgViews > 0) (avgSaves.toDouble() / safeViews * 100.0) else 0.0
+        val savePoints = (saveRate / 3.0 * 25.0).coerceIn(0.0, 25.0)
+
+        val rawViral = (erPoints + vfrPoints + savePoints).toInt().coerceIn(0, 100)
+        val hook = if (aiHook in 1..100) aiHook else (vfrPoints / 35.0 * 100.0).toInt().coerceIn(20, 98)
+        val retention = if (aiRetention in 1..100) aiRetention else ((erPoints + savePoints) / 65.0 * 100.0).toInt().coerceIn(20, 98)
+        val growth = if (aiGrowth in 1..100) aiGrowth else rawViral.coerceIn(18, 98)
+        val finalViral = if (avgViews == 0L && (aiHook > 0 || aiRetention > 0)) {
+            ((hook + retention + growth) / 3).coerceIn(1, 100)
+        } else {
+            rawViral
+        }
+
+        val verdict = when {
+            finalViral >= 80 -> "KEŞFET PATLAMASI"
+            finalViral >= 60 -> "GÜÇLÜ AKIŞ"
+            finalViral >= 40 -> "GELİŞİM ALANI"
+            finalViral > 0 -> "KANCA REVİZYONU ŞART"
+            else -> "VERİ BEKLENİYOR"
+        }
+
+        return CalculatedMetrics(
+            engagementRate = er,
+            viewToFollowerRatio = vfr,
+            viralScore = finalViral,
+            hookScore = hook,
+            retentionScore = retention,
+            growthScore = growth,
+            verdictLabel = verdict
+        )
+    }
+
+    fun formatCompact(n: Long): String = when {
+        n >= 1_000_000 -> String.format(Locale.US, "%.1fM", n / 1_000_000.0)
+        n >= 1_000 -> String.format(Locale.US, "%.1fK", n / 1_000.0)
+        else -> n.toString()
+    }
+}
 
 data class GlobalHit(
     val id: String,
@@ -179,6 +268,18 @@ object StudioStorage {
                 whatFailed = o.optString("whatFailed", ""),
                 dnaPatch = o.optString("dnaPatch", ""),
                 nextAction = o.optString("nextAction", ""),
+                followers = o.optLong("followers", 0L),
+                avgViews = o.optLong("avgViews", 0L),
+                avgLikes = o.optLong("avgLikes", 0L),
+                avgComments = o.optLong("avgComments", 0L),
+                avgSaves = o.optLong("avgSaves", 0L),
+                engagementRate = o.optDouble("engagementRate", 0.0),
+                viewToFollowerRatio = o.optDouble("viewToFollowerRatio", 0.0),
+                viralScore = o.optInt("viralScore", 0),
+                hookScore = o.optInt("hookScore", 0),
+                retentionScore = o.optInt("retentionScore", 0),
+                growthScore = o.optInt("growthScore", 0),
+                verdictLabel = o.optString("verdictLabel", "HAZIR"),
                 updatedAt = o.optLong("updatedAt", 0L)
             )
         } catch (_: Exception) {
@@ -195,6 +296,18 @@ object StudioStorage {
             put("whatFailed", report.whatFailed)
             put("dnaPatch", report.dnaPatch)
             put("nextAction", report.nextAction)
+            put("followers", report.followers)
+            put("avgViews", report.avgViews)
+            put("avgLikes", report.avgLikes)
+            put("avgComments", report.avgComments)
+            put("avgSaves", report.avgSaves)
+            put("engagementRate", report.engagementRate)
+            put("viewToFollowerRatio", report.viewToFollowerRatio)
+            put("viralScore", report.viralScore)
+            put("hookScore", report.hookScore)
+            put("retentionScore", report.retentionScore)
+            put("growthScore", report.growthScore)
+            put("verdictLabel", report.verdictLabel)
             put("updatedAt", report.updatedAt)
         }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
