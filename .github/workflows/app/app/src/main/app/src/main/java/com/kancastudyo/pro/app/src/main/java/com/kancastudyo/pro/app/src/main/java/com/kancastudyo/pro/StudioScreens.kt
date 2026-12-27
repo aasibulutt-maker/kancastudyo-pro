@@ -401,7 +401,6 @@ fun XrayRadarScreen(
             }
         }
 
-        // Canlı Motor Durum Rozetleri
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StatusPill(
                 label = if (hasApify) "Apify Video Motoru: AKTİF" else "Apify: Beyin'den Ekle",
@@ -439,7 +438,6 @@ fun XrayRadarScreen(
             }
         }
 
-        // 1. GERÇEK PROFİL & VİDEO ÇEKİCİ
         Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceCard),
             shape = RoundedCornerShape(14.dp),
@@ -565,7 +563,6 @@ fun XrayRadarScreen(
             }
         }
 
-        // 2. GERÇEK GLOBAL VİRAL AVCISI
         Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceCard),
             shape = RoundedCornerShape(14.dp),
@@ -574,7 +571,7 @@ fun XrayRadarScreen(
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("2. Gerçek Global Viral Avcısı (${globalHits.size})", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 Text(
-                    "Dünyada şu an yüksek izlenme alan gerçek $platform videolarını (Apify) ve son 7 günün global trendlerini (Tavily) canlı tarar, gerçek linki ve izlenmesiyle Türkçe 12 sn karta çevirir.",
+                    "Dünyada şu an yüksek izlenme alan gerçek $selectedPlatform videolarını (Apify) ve son 7 günün global trendlerini (Tavily) canlı tarar, gerçek linki ve izlenmesiyle Türkçe 12 sn karta çevirir.",
                     color = TextSub,
                     fontSize = 11.sp,
                     lineHeight = 16.sp
@@ -684,7 +681,6 @@ fun XrayRadarScreen(
             }
         }
 
-        // 3. TEK LİNK KLONLAYICI
         Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceCard),
             shape = RoundedCornerShape(14.dp),
@@ -815,7 +811,6 @@ private fun XrayProModalDialog(
                     }
                 }
 
-                // 3 Sekme: Rapor / Videolar / Hesaplayıcı
                 Row(
                     Modifier.fillMaxWidth().background(RailBg).padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1476,7 +1471,6 @@ fun BrainSettingsScreen(
     ) {
         Text("Gerçek Veri & Yapay Zeka Ayarları", color = TextMain, fontSize = 19.sp, fontWeight = FontWeight.Bold)
 
-        // YENİ: GERÇEK VERİ MOTORLARI (APIFY + TAVILY)
         Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceCard),
             shape = RoundedCornerShape(14.dp),
