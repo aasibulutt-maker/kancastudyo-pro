@@ -5,6 +5,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
+enum class TwinScope(val id: String, val label: String) {
+    ALL("all", "Tümü"),
+    TURKEY("tr", "Türkiye"),
+    GLOBAL("global", "Global")
+}
+
 enum class StudioCategory(
     val id: String,
     val shortLabel: String,
@@ -50,9 +56,9 @@ enum class StudioCategory(
     GLOBAL(
         id = "global",
         shortLabel = "Global",
-        fullTitle = "Global Viral Eşleştirme",
+        fullTitle = "Viral İkiz & Global",
         accentHex = 0xFF22C55E,
-        promptHint = "Dünyada milyonlarca izlenen kısa psikoloji, enerji, aura ve frekans kancalarını kullanıcının viral DNA'sına birebir Türkçe uyarla."
+        promptHint = "Türkiye ve dünyada milyonlarca izlenen benzer konseptleri kullanıcının viral DNA'sına birebir uyarla."
     );
 
     companion object {
@@ -93,7 +99,8 @@ data class ScrapedVideo(
     val durationSec: Int,
     val engagementRate: Double,
     val postedAt: String = "",
-    val author: String = ""
+    val author: String = "",
+    val region: String = ""
 )
 
 data class XrayReport(
@@ -106,9 +113,15 @@ data class XrayReport(
     val nextAction: String = "",
     val followers: Long = 0L,
     val avgViews: Long = 0L,
+    val medianViews: Long = 0L,
     val avgLikes: Long = 0L,
     val avgComments: Long = 0L,
     val avgSaves: Long = 0L,
+    val likeRate: Double = 0.0,
+    val commentRate: Double = 0.0,
+    val saveRate: Double = 0.0,
+    val shareRate: Double = 0.0,
+    val bestDurationNote: String = "",
     val engagementRate: Double = 0.0,
     val viewToFollowerRatio: Double = 0.0,
     val viralScore: Int = 0,
@@ -132,6 +145,31 @@ data class CalculatedMetrics(
 )
 
 object MetricsCalculator {
+    fun median(values: List<Long>): Long {
+        if (values.isEmpty()) return 0L
+        val sorted = values.sorted()
+        val mid = sorted.size / 2
+        return if (sorted.size % 2 == 1) sorted[mid] else (sorted[mid - 1] + sorted[mid]) / 2L
+    }
+
+    fun bestDurationAnalysis(videos: List<ScrapedVideo>): String {
+        val valid = videos.filter { it.durationSec > 0 && it.views > 0 }
+        if (valid.size < 2) return ""
+        val buckets = linkedMapOf(
+            "0–10 sn" to valid.filter { it.durationSec <= 10 },
+            "11–15 sn" to valid.filter { it.durationSec in 11..15 },
+            "16–25 sn" to valid.filter { it.durationSec in 16..25 },
+            "25+ sn" to valid.filter { it.durationSec > 25 }
+        ).filterValues { it.isNotEmpty() }
+        if (buckets.isEmpty()) return ""
+        val ranked = buckets.entries
+            .map { (label, list) -> Triple(label, list.sumOf { it.views } / list.size, list.size) }
+            .sortedByDescending { it.second }
+        val top = ranked.first()
+        val detail = ranked.joinToString(" | ") { "${it.first}: ${formatCompact(it.second)} (${it.third} vid)" }
+        return "Kazanan süre: ${top.first} (ort. ${formatCompact(top.second)}) • $detail"
+    }
+
     fun videoEngagement(
         platform: String,
         followers: Long,
@@ -165,6 +203,18 @@ object MetricsCalculator {
         aiRetention: Int = 0,
         aiGrowth: Int = 0
     ): CalculatedMetrics {
+        if (avgViews <= 0L && avgLikes <= 0L && aiHook <= 0 && aiRetention <= 0 && aiGrowth <= 0) {
+            return CalculatedMetrics(
+                engagementRate = 0.0,
+                viewToFollowerRatio = 0.0,
+                viralScore = 0,
+                hookScore = 0,
+                retentionScore = 0,
+                growthScore = 0,
+                verdictLabel = "VERİ YOK / 0 İZLENME"
+            )
+        }
+
         val safeViews = avgViews.coerceAtLeast(1L).toDouble()
         val safeFollowers = followers.coerceAtLeast(1L).toDouble()
         val isInsta = platform.equals("Instagram", ignoreCase = true)
@@ -189,11 +239,11 @@ object MetricsCalculator {
         val savePoints = (saveRate / 3.0 * 25.0).coerceIn(0.0, 25.0)
 
         val rawViral = (erPoints + vfrPoints + savePoints).toInt().coerceIn(0, 100)
-        val hook = if (aiHook in 1..100) aiHook else (vfrPoints / 35.0 * 100.0).toInt().coerceIn(20, 98)
-        val retention = if (aiRetention in 1..100) aiRetention else ((erPoints + savePoints) / 65.0 * 100.0).toInt().coerceIn(20, 98)
-        val growth = if (aiGrowth in 1..100) aiGrowth else rawViral.coerceIn(18, 98)
+        val hook = if (aiHook in 1..100) aiHook else (vfrPoints / 35.0 * 100.0).toInt().coerceIn(0, 100)
+        val retention = if (aiRetention in 1..100) aiRetention else ((erPoints + savePoints) / 65.0 * 100.0).toInt().coerceIn(0, 100)
+        val growth = if (aiGrowth in 1..100) aiGrowth else rawViral.coerceIn(0, 100)
         val finalViral = if (avgViews == 0L && avgLikes == 0L && (aiHook > 0 || aiRetention > 0)) {
-            ((hook + retention + growth) / 3).coerceIn(1, 100)
+            ((hook + retention + growth) / 3).coerceIn(0, 100)
         } else {
             rawViral
         }
@@ -203,7 +253,7 @@ object MetricsCalculator {
             finalViral >= 60 -> "GÜÇLÜ AKIŞ"
             finalViral >= 40 -> "GELİŞİM ALANI"
             finalViral > 0 -> "KANCA REVİZYONU ŞART"
-            else -> "VERİ BEKLENİYOR"
+            else -> "VERİ YOK / 0 İZLENME"
         }
 
         return CalculatedMetrics(
@@ -226,11 +276,15 @@ object MetricsCalculator {
 
 data class GlobalHit(
     val id: String,
+    val matchedMyVideo: String = "",
+    val regionTag: String = "GLOBAL",
     val sourceConcept: String,
     val whyViral: String,
     val coverText: String,
     val hook: String,
     val script: String,
+    val scriptMystery: String = "",
+    val scriptSave: String = "",
     val loopNote: String,
     val pinnedComment: String,
     val sourceUrl: String = "",
@@ -238,15 +292,15 @@ data class GlobalHit(
     val realLikes: Long = 0L,
     val isRealData: Boolean = false
 ) {
-    fun wordCount(): Int = script.trim().split(Regex("\\s+")).count { it.isNotBlank() }
-    fun estimatedSeconds(): Int = ((wordCount() / 2.65) + 0.5).toInt().coerceIn(5, 30)
+    fun wordCountFor(txt: String = script): Int = txt.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+    fun estimatedSecondsFor(txt: String = script): Int = ((wordCountFor(txt) / 2.65) + 0.5).toInt().coerceIn(5, 30)
 
-    fun toScriptCard(): ScriptCard = ScriptCard(
+    fun toScriptCard(chosenScript: String = script): ScriptCard = ScriptCard(
         id = "gl_${System.currentTimeMillis()}_${id.takeLast(4)}",
         categoryId = StudioCategory.GLOBAL.id,
         hook = hook,
         coverText = coverText,
-        script = script,
+        script = chosenScript.ifBlank { script },
         loopNote = loopNote,
         pinnedComment = pinnedComment
     )
@@ -379,7 +433,8 @@ object StudioStorage {
                             durationSec = v.optInt("durationSec", 0),
                             engagementRate = v.optDouble("engagementRate", 0.0),
                             postedAt = v.optString("postedAt", ""),
-                            author = v.optString("author", "")
+                            author = v.optString("author", ""),
+                            region = v.optString("region", "")
                         )
                     )
                 }
@@ -394,9 +449,15 @@ object StudioStorage {
                 nextAction = o.optString("nextAction", ""),
                 followers = o.optLong("followers", 0L),
                 avgViews = o.optLong("avgViews", 0L),
+                medianViews = o.optLong("medianViews", 0L),
                 avgLikes = o.optLong("avgLikes", 0L),
                 avgComments = o.optLong("avgComments", 0L),
                 avgSaves = o.optLong("avgSaves", 0L),
+                likeRate = o.optDouble("likeRate", 0.0),
+                commentRate = o.optDouble("commentRate", 0.0),
+                saveRate = o.optDouble("saveRate", 0.0),
+                shareRate = o.optDouble("shareRate", 0.0),
+                bestDurationNote = o.optString("bestDurationNote", ""),
                 engagementRate = o.optDouble("engagementRate", 0.0),
                 viewToFollowerRatio = o.optDouble("viewToFollowerRatio", 0.0),
                 viralScore = o.optInt("viralScore", 0),
@@ -429,6 +490,7 @@ object StudioStorage {
                     put("engagementRate", v.engagementRate)
                     put("postedAt", v.postedAt)
                     put("author", v.author)
+                    put("region", v.region)
                 }
             )
         }
@@ -442,9 +504,15 @@ object StudioStorage {
             put("nextAction", report.nextAction)
             put("followers", report.followers)
             put("avgViews", report.avgViews)
+            put("medianViews", report.medianViews)
             put("avgLikes", report.avgLikes)
             put("avgComments", report.avgComments)
             put("avgSaves", report.avgSaves)
+            put("likeRate", report.likeRate)
+            put("commentRate", report.commentRate)
+            put("saveRate", report.saveRate)
+            put("shareRate", report.shareRate)
+            put("bestDurationNote", report.bestDurationNote)
             put("engagementRate", report.engagementRate)
             put("viewToFollowerRatio", report.viewToFollowerRatio)
             put("viralScore", report.viralScore)
@@ -473,11 +541,15 @@ object StudioStorage {
                 list.add(
                     GlobalHit(
                         id = o.optString("id", "gh_$i"),
+                        matchedMyVideo = o.optString("matchedMyVideo", ""),
+                        regionTag = o.optString("regionTag", "GLOBAL"),
                         sourceConcept = o.optString("sourceConcept", ""),
                         whyViral = o.optString("whyViral", ""),
                         coverText = o.optString("coverText", ""),
                         hook = o.optString("hook", ""),
                         script = o.optString("script", ""),
+                        scriptMystery = o.optString("scriptMystery", ""),
+                        scriptSave = o.optString("scriptSave", ""),
                         loopNote = o.optString("loopNote", ""),
                         pinnedComment = o.optString("pinnedComment", ""),
                         sourceUrl = o.optString("sourceUrl", ""),
@@ -499,11 +571,15 @@ object StudioStorage {
             arr.put(
                 JSONObject().apply {
                     put("id", h.id)
+                    put("matchedMyVideo", h.matchedMyVideo)
+                    put("regionTag", h.regionTag)
                     put("sourceConcept", h.sourceConcept)
                     put("whyViral", h.whyViral)
                     put("coverText", h.coverText)
                     put("hook", h.hook)
                     put("script", h.script)
+                    put("scriptMystery", h.scriptMystery)
+                    put("scriptSave", h.scriptSave)
                     put("loopNote", h.loopNote)
                     put("pinnedComment", h.pinnedComment)
                     put("sourceUrl", h.sourceUrl)
