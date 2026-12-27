@@ -82,6 +82,20 @@ data class ChatMessage(
     val timestamp: Long = System.currentTimeMillis()
 )
 
+data class ScrapedVideo(
+    val title: String,
+    val url: String,
+    val views: Long,
+    val likes: Long,
+    val comments: Long,
+    val shares: Long,
+    val saves: Long,
+    val durationSec: Int,
+    val engagementRate: Double,
+    val postedAt: String = "",
+    val author: String = ""
+)
+
 data class XrayReport(
     val platform: String = "TikTok",
     val handle: String = "",
@@ -102,6 +116,8 @@ data class XrayReport(
     val retentionScore: Int = 0,
     val growthScore: Int = 0,
     val verdictLabel: String = "HAZIR",
+    val isRealData: Boolean = false,
+    val videos: List<ScrapedVideo> = emptyList(),
     val updatedAt: Long = 0L
 )
 
@@ -116,6 +132,28 @@ data class CalculatedMetrics(
 )
 
 object MetricsCalculator {
+    fun videoEngagement(
+        platform: String,
+        followers: Long,
+        views: Long,
+        likes: Long,
+        comments: Long,
+        shares: Long,
+        saves: Long
+    ): Double {
+        val isInsta = platform.equals("Instagram", ignoreCase = true)
+        val weighted = if (isInsta) {
+            likes + (comments * 2.5) + ((shares + saves) * 3.5)
+        } else {
+            likes + (comments * 2.0) + ((shares + saves) * 3.0)
+        }
+        return when {
+            views > 0 -> ((weighted / views.toDouble()) * 100.0).coerceIn(0.0, 100.0)
+            followers > 0 -> ((weighted / followers.toDouble()) * 100.0).coerceIn(0.0, 100.0)
+            else -> 0.0
+        }
+    }
+
     fun compute(
         platform: String,
         followers: Long,
@@ -137,7 +175,12 @@ object MetricsCalculator {
             avgLikes + (avgComments * 2.0) + (avgSaves * 3.0)
         }
 
-        val er = if (avgViews > 0) ((weightedActions / safeViews) * 100.0).coerceIn(0.0, 100.0) else 0.0
+        val er = if (avgViews > 0) {
+            ((weightedActions / safeViews) * 100.0).coerceIn(0.0, 100.0)
+        } else if (followers > 0 && avgLikes > 0) {
+            ((weightedActions / safeFollowers) * 100.0).coerceIn(0.0, 100.0)
+        } else 0.0
+
         val vfr = if (followers > 0 && avgViews > 0) (avgViews.toDouble() / safeFollowers) else 0.0
 
         val erPoints = if (isInsta) (er / 10.0 * 40.0).coerceIn(0.0, 40.0) else (er / 12.0 * 40.0).coerceIn(0.0, 40.0)
@@ -149,7 +192,7 @@ object MetricsCalculator {
         val hook = if (aiHook in 1..100) aiHook else (vfrPoints / 35.0 * 100.0).toInt().coerceIn(20, 98)
         val retention = if (aiRetention in 1..100) aiRetention else ((erPoints + savePoints) / 65.0 * 100.0).toInt().coerceIn(20, 98)
         val growth = if (aiGrowth in 1..100) aiGrowth else rawViral.coerceIn(18, 98)
-        val finalViral = if (avgViews == 0L && (aiHook > 0 || aiRetention > 0)) {
+        val finalViral = if (avgViews == 0L && avgLikes == 0L && (aiHook > 0 || aiRetention > 0)) {
             ((hook + retention + growth) / 3).coerceIn(1, 100)
         } else {
             rawViral
@@ -189,7 +232,11 @@ data class GlobalHit(
     val hook: String,
     val script: String,
     val loopNote: String,
-    val pinnedComment: String
+    val pinnedComment: String,
+    val sourceUrl: String = "",
+    val realViews: Long = 0L,
+    val realLikes: Long = 0L,
+    val isRealData: Boolean = false
 ) {
     fun wordCount(): Int = script.trim().split(Regex("\\s+")).count { it.isNotBlank() }
     fun estimatedSeconds(): Int = ((wordCount() / 2.65) + 0.5).toInt().coerceIn(5, 30)
@@ -207,8 +254,10 @@ data class GlobalHit(
 
 data class BrainConfig(
     val geminiKeys: String = "",
-    val geminiModel: String = "gemini-2.5-flash",
+    val geminiModel: String = "gemini-flash-lite-latest",
     val groqKey: String = "",
+    val apifyToken: String = "",
+    val tavilyKey: String = "",
     val tiktokHandle: String = "",
     val instagramHandle: String = "",
     val viralDna: String = "En çok tutan çizgim: 10-15 saniye, ilk 2 saniyede merak uyandıran net giriş, su/tuz/kibrit ritüelleri, 3 gün sessizlik, Ateş-Hava ve Su-Toprak tespitleri, doğal konuşma dili.",
@@ -233,8 +282,10 @@ object StudioStorage {
             val o = JSONObject(raw)
             BrainConfig(
                 geminiKeys = o.optString("geminiKeys", ""),
-                geminiModel = o.optString("geminiModel", "gemini-2.5-flash"),
+                geminiModel = o.optString("geminiModel", "gemini-flash-lite-latest"),
                 groqKey = o.optString("groqKey", ""),
+                apifyToken = o.optString("apifyToken", ""),
+                tavilyKey = o.optString("tavilyKey", ""),
                 tiktokHandle = o.optString("tiktokHandle", ""),
                 instagramHandle = o.optString("instagramHandle", ""),
                 viralDna = o.optString("viralDna", BrainConfig().viralDna),
@@ -253,6 +304,8 @@ object StudioStorage {
             put("geminiKeys", cfg.geminiKeys)
             put("geminiModel", cfg.geminiModel)
             put("groqKey", cfg.groqKey)
+            put("apifyToken", cfg.apifyToken)
+            put("tavilyKey", cfg.tavilyKey)
             put("tiktokHandle", cfg.tiktokHandle)
             put("instagramHandle", cfg.instagramHandle)
             put("viralDna", cfg.viralDna)
@@ -309,6 +362,28 @@ object StudioStorage {
             .getString(KEY_XRAY_PREFIX + platform.lowercase(), null) ?: return null
         return try {
             val o = JSONObject(raw)
+            val vArr = o.optJSONArray("videos")
+            val vList = mutableListOf<ScrapedVideo>()
+            if (vArr != null) {
+                for (i in 0 until vArr.length()) {
+                    val v = vArr.optJSONObject(i) ?: continue
+                    vList.add(
+                        ScrapedVideo(
+                            title = v.optString("title", ""),
+                            url = v.optString("url", ""),
+                            views = v.optLong("views", 0L),
+                            likes = v.optLong("likes", 0L),
+                            comments = v.optLong("comments", 0L),
+                            shares = v.optLong("shares", 0L),
+                            saves = v.optLong("saves", 0L),
+                            durationSec = v.optInt("durationSec", 0),
+                            engagementRate = v.optDouble("engagementRate", 0.0),
+                            postedAt = v.optString("postedAt", ""),
+                            author = v.optString("author", "")
+                        )
+                    )
+                }
+            }
             XrayReport(
                 platform = o.optString("platform", platform),
                 handle = o.optString("handle", ""),
@@ -329,6 +404,8 @@ object StudioStorage {
                 retentionScore = o.optInt("retentionScore", 0),
                 growthScore = o.optInt("growthScore", 0),
                 verdictLabel = o.optString("verdictLabel", "HAZIR"),
+                isRealData = o.optBoolean("isRealData", false),
+                videos = vList,
                 updatedAt = o.optLong("updatedAt", 0L)
             )
         } catch (_: Exception) {
@@ -337,6 +414,24 @@ object StudioStorage {
     }
 
     fun saveXray(ctx: Context, report: XrayReport) {
+        val vArr = JSONArray()
+        report.videos.take(25).forEach { v ->
+            vArr.put(
+                JSONObject().apply {
+                    put("title", v.title)
+                    put("url", v.url)
+                    put("views", v.views)
+                    put("likes", v.likes)
+                    put("comments", v.comments)
+                    put("shares", v.shares)
+                    put("saves", v.saves)
+                    put("durationSec", v.durationSec)
+                    put("engagementRate", v.engagementRate)
+                    put("postedAt", v.postedAt)
+                    put("author", v.author)
+                }
+            )
+        }
         val o = JSONObject().apply {
             put("platform", report.platform)
             put("handle", report.handle)
@@ -357,6 +452,8 @@ object StudioStorage {
             put("retentionScore", report.retentionScore)
             put("growthScore", report.growthScore)
             put("verdictLabel", report.verdictLabel)
+            put("isRealData", report.isRealData)
+            put("videos", vArr)
             put("updatedAt", report.updatedAt)
         }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -382,7 +479,11 @@ object StudioStorage {
                         hook = o.optString("hook", ""),
                         script = o.optString("script", ""),
                         loopNote = o.optString("loopNote", ""),
-                        pinnedComment = o.optString("pinnedComment", "")
+                        pinnedComment = o.optString("pinnedComment", ""),
+                        sourceUrl = o.optString("sourceUrl", ""),
+                        realViews = o.optLong("realViews", 0L),
+                        realLikes = o.optLong("realLikes", 0L),
+                        isRealData = o.optBoolean("isRealData", false)
                     )
                 )
             }
@@ -405,6 +506,10 @@ object StudioStorage {
                     put("script", h.script)
                     put("loopNote", h.loopNote)
                     put("pinnedComment", h.pinnedComment)
+                    put("sourceUrl", h.sourceUrl)
+                    put("realViews", h.realViews)
+                    put("realLikes", h.realLikes)
+                    put("isRealData", h.isRealData)
                 }
             )
         }
