@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material3.*
@@ -18,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
@@ -59,6 +61,7 @@ private fun KancaStudyoApp() {
     var tiktokXray by remember { mutableStateOf(StudioStorage.loadXray(ctx, "TikTok")) }
     var instagramXray by remember { mutableStateOf(StudioStorage.loadXray(ctx, "Instagram")) }
     var globalHits by remember { mutableStateOf(StudioStorage.loadGlobalHits(ctx)) }
+    var chatMessages by remember { mutableStateOf(StudioStorage.loadChatHistory(ctx)) }
     var refBroadcastScript by remember { mutableStateOf(cards.firstOrNull()?.script.orEmpty()) }
 
     var isAnalyzing by remember { mutableStateOf(false) }
@@ -68,6 +71,10 @@ private fun KancaStudyoApp() {
 
     var isGenerating by remember { mutableStateOf(false) }
     var studioError by remember { mutableStateOf<String?>(null) }
+
+    var isChatBusy by remember { mutableStateOf(false) }
+    var chatError by remember { mutableStateOf<String?>(null) }
+
     var isBroadcastBusy by remember { mutableStateOf(false) }
     var isTesting by remember { mutableStateOf(false) }
     var testStatus by remember { mutableStateOf("") }
@@ -82,6 +89,11 @@ private fun KancaStudyoApp() {
         StudioStorage.saveCards(ctx, newCards)
     }
 
+    fun updateChat(newMessages: List<ChatMessage>) {
+        chatMessages = newMessages
+        StudioStorage.saveChatHistory(ctx, newMessages)
+    }
+
     val activeReport = if (selectedPlatform == "TikTok") tiktokXray else instagramXray
 
     Scaffold(
@@ -91,15 +103,16 @@ private fun KancaStudyoApp() {
                 val tabs = listOf(
                     Triple(0, "Röntgen", Icons.Rounded.BarChart),
                     Triple(1, "Stüdyo", Icons.Rounded.Movie),
-                    Triple(2, "Toplu Mesaj", Icons.Rounded.Campaign),
-                    Triple(3, "Beyin", Icons.Rounded.Psychology)
+                    Triple(2, "Yönetici", Icons.Rounded.Chat),
+                    Triple(3, "Mesaj", Icons.Rounded.Campaign),
+                    Triple(4, "Beyin", Icons.Rounded.Psychology)
                 )
                 tabs.forEach { (idx, label, icon) ->
                     NavigationBarItem(
                         selected = currentTab == idx,
                         onClick = { currentTab = idx },
                         icon = { Icon(icon, contentDescription = label) },
-                        label = { Text(label, fontSize = 11.sp) },
+                        label = { Text(label, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = AccentCyan,
                             selectedTextColor = AccentCyan,
@@ -208,7 +221,7 @@ private fun KancaStudyoApp() {
                     },
                     onSendToBroadcast = { card ->
                         refBroadcastScript = card.script
-                        currentTab = 2
+                        currentTab = 3
                         Toast.makeText(ctx, "Video metni duyuru masasına aktarıldı", Toast.LENGTH_SHORT).show()
                     },
                     onToggleFavorite = { id ->
@@ -219,7 +232,52 @@ private fun KancaStudyoApp() {
                     }
                 )
 
-                2 -> BroadcastScreen(
+                2 -> ManagerChatScreen(
+                    messages = chatMessages,
+                    isBusy = isChatBusy,
+                    errorMessage = chatError,
+                    onSend = { text, uri, label ->
+                        val userMsg = ChatMessage(
+                            id = "u_${System.currentTimeMillis()}",
+                            isUser = true,
+                            text = text.ifBlank { "Eklediğim medyayı incele, neresi eksik ve tutar mı?" },
+                            attachmentLabel = label
+                        )
+                        val updatedHistory = chatMessages + userMsg
+                        updateChat(updatedHistory)
+                        scope.launch {
+                            isChatBusy = true
+                            chatError = null
+                            val res = BrainEngine.chatWithManager(
+                                ctx = ctx,
+                                config = config,
+                                tiktokReport = tiktokXray,
+                                instaReport = instagramXray,
+                                history = chatMessages,
+                                userMessage = text,
+                                mediaUri = uri
+                            )
+                            isChatBusy = false
+                            res.onSuccess { reply ->
+                                val aiMsg = ChatMessage(
+                                    id = "a_${System.currentTimeMillis()}",
+                                    isUser = false,
+                                    text = reply
+                                )
+                                updateChat(chatMessages + aiMsg)
+                            }.onFailure { err ->
+                                chatError = err.message ?: "Yanıt alınamadı."
+                            }
+                        }
+                    },
+                    onClearChat = {
+                        updateChat(emptyList())
+                        chatError = null
+                        Toast.makeText(ctx, "Sohbet temizlendi", Toast.LENGTH_SHORT).show()
+                    }
+                )
+
+                3 -> BroadcastScreen(
                     config = config,
                     isBusy = isBroadcastBusy,
                     onUpdateConfig = { updateCfg(it) },
@@ -237,7 +295,7 @@ private fun KancaStudyoApp() {
                     }
                 )
 
-                3 -> BrainSettingsScreen(
+                4 -> BrainSettingsScreen(
                     config = config,
                     testStatus = testStatus,
                     isTesting = isTesting,
@@ -261,6 +319,7 @@ private fun KancaStudyoApp() {
                             config = StudioStorage.loadConfig(ctx)
                             cards = StudioStorage.loadCards(ctx)
                             globalHits = StudioStorage.loadGlobalHits(ctx)
+                            chatMessages = StudioStorage.loadChatHistory(ctx)
                         }
                         ok
                     }
