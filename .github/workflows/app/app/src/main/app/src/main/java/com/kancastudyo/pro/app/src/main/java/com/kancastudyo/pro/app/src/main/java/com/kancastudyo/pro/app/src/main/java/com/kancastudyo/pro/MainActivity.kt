@@ -138,11 +138,15 @@ private fun KancaStudyoApp() {
                                 if (rep.dnaPatch.isNotBlank()) {
                                     updateCfg(config.copy(viralDna = rep.dnaPatch))
                                 }
-                                Toast.makeText(ctx, "$selectedPlatform röntgeni hazır ve Viral DNA güncellendi!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(ctx, "$selectedPlatform röntgeni hazır!", Toast.LENGTH_SHORT).show()
                             }.onFailure { err ->
                                 xrayError = err.message ?: "Röntgen çıkarılamadı."
                             }
                         }
+                    },
+                    onSaveCalculatedReport = { rep ->
+                        StudioStorage.saveXray(ctx, rep)
+                        if (selectedPlatform == "TikTok") tiktokXray = rep else instagramXray = rep
                     },
                     onHuntGlobal = { q ->
                         scope.launch {
