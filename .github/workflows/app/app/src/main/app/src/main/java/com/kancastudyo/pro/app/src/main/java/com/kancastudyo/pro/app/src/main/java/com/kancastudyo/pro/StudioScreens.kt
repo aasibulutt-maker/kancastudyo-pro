@@ -313,6 +313,8 @@ fun XrayRadarScreen(
     config: BrainConfig,
     selectedPlatform: String,
     onSelectPlatform: (String) -> Unit,
+    selectedScope: TwinScope,
+    onSelectScope: (TwinScope) -> Unit,
     currentReport: XrayReport?,
     globalHits: List<GlobalHit>,
     isAnalyzing: Boolean,
@@ -322,12 +324,11 @@ fun XrayRadarScreen(
     onUpdateConfig: (BrainConfig) -> Unit,
     onRunXray: (List<Uri>, String) -> Unit,
     onSaveCalculatedReport: (XrayReport) -> Unit,
-    onHuntGlobal: (String) -> Unit,
-    onSaveGlobalHitToStudio: (GlobalHit) -> Unit,
+    onHuntGlobal: (String, TwinScope, ScrapedVideo?) -> Unit,
+    onSaveGlobalHitToStudio: (GlobalHit, String) -> Unit,
     onCloneLink: (String) -> Unit
 ) {
     val ctx = LocalContext.current
-    val clipboard = LocalClipboardManager.current
 
     var selectedUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var xrayNote by remember { mutableStateOf("") }
@@ -371,6 +372,11 @@ fun XrayRadarScreen(
                 lastOpenedTimestamp = updated.updatedAt
                 onSaveCalculatedReport(updated)
                 Toast.makeText(ctx, "$selectedPlatform hesaplaması kaydedildi!", Toast.LENGTH_SHORT).show()
+            },
+            onFindTwinsForVideo = { vid ->
+                showProModal = false
+                Toast.makeText(ctx, "Seçilen videonun ${selectedScope.label} ikizleri aranıyor...", Toast.LENGTH_SHORT).show()
+                onHuntGlobal("", selectedScope, vid)
             }
         )
     }
@@ -384,7 +390,7 @@ fun XrayRadarScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Text("Canlı Veri & Global Radar", color = TextMain, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+            Text("Canlı Veri & Viral İkiz", color = TextMain, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
             Button(
                 onClick = {
                     modalStartTab = 2
@@ -438,6 +444,7 @@ fun XrayRadarScreen(
             }
         }
 
+        // 1. GERÇEK PROFİL & VİDEO ÇEKİCİ
         Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceCard),
             shape = RoundedCornerShape(14.dp),
@@ -446,8 +453,8 @@ fun XrayRadarScreen(
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("1. $selectedPlatform Gerçek Video & Hesap Röntgeni", color = platformAccent, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 Text(
-                    if (hasApify) "Kullanıcı adını yazıp bastığında Apify son videolarını canlı indirir, tek tek izlenme/beğeni/yorum hesabını çıkarır."
-                    else "Gerçek videoları canlı çekmek için Beyin sekmesine ücretsiz Apify Token ekle (veya aşağıdan ekran görüntüsü seç).",
+                    if (hasApify) "Kullanıcı adını tam yaz (örn: @aforizmam). Apify son videolarını canlı indirir, medyan tabanını, patlama çarpanını ve tutan süreyi hesaplar."
+                    else "Gerçek videoları canlı çekmek için Beyin sekmesine ücretsiz Apify Token ekle (veya ekran görüntüsü seç).",
                     color = TextSub,
                     fontSize = 11.sp,
                     lineHeight = 16.sp
@@ -548,7 +555,7 @@ fun XrayRadarScreen(
                                 fontSize = 12.sp
                             )
                             Text(
-                                "Ort. İzlenme: ${MetricsCalculator.formatCompact(currentReport.avgViews)} • ER: %${String.format(Locale.US, "%.1f", currentReport.engagementRate)}",
+                                "Medyan: ${MetricsCalculator.formatCompact(currentReport.medianViews)} • Ort: ${MetricsCalculator.formatCompact(currentReport.avgViews)}",
                                 color = TextSub,
                                 fontSize = 11.sp
                             )
@@ -563,24 +570,69 @@ fun XrayRadarScreen(
             }
         }
 
+        // 2. SEÇMELİ VİRAL İKİZ AVCISI (TÜMÜ / TÜRKİYE / GLOBAL)
         Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceCard),
             shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth().border(1.dp, BorderLine, RoundedCornerShape(14.dp))
+            modifier = Modifier.fillMaxWidth().border(1.5.dp, AccentCyan.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
         ) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Text("2. Gerçek Global Viral Avcısı (${globalHits.size})", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text("2. Viral İkiz Avcısı — Seninkine Benzeyenler (${globalHits.size})", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 Text(
-                    "Dünyada şu an yüksek izlenme alan gerçek $selectedPlatform videolarını (Apify) ve son 7 günün global trendlerini (Tavily) canlı tarar, gerçek linki ve izlenmesiyle Türkçe 12 sn karta çevirir.",
+                    "En çok tutan videolarına bakıp seçtiğin bölgede patlamış gerçek benzer videoları bulur ve her biri için 3 farklı seviyede (Vurucu / Gizem / Kaydet) metin yazar.",
                     color = TextSub,
                     fontSize = 11.sp,
                     lineHeight = 16.sp
                 )
 
+                val topSeedTitle = currentReport?.videos?.firstOrNull()?.title?.take(55).orEmpty()
+                if (topSeedTitle.isNotBlank()) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(AccentGreen.copy(alpha = 0.12f))
+                            .padding(horizontal = 9.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            "Otomatik Referans: En çok tutan videoların (en üst: \"$topSeedTitle...\")",
+                            color = AccentGreen,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                // BÖLGE SEÇİCİ: TÜMÜ / TÜRKİYE / GLOBAL
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TwinScope.values().forEach { sc ->
+                        val active = selectedScope == sc
+                        val col = when (sc) {
+                            TwinScope.ALL -> AccentCyan
+                            TwinScope.TURKEY -> AccentPink
+                            TwinScope.GLOBAL -> AccentGreen
+                        }
+                        Button(
+                            onClick = { onSelectScope(sc) },
+                            colors = ButtonDefaults.buttonColors(containerColor = if (active) col else BgDark),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).height(38.dp)
+                        ) {
+                            Text(
+                                sc.label,
+                                color = if (active) (if (sc == TwinScope.TURKEY) Color.White else Color.Black) else TextSub,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = globalQuery,
                     onValueChange = { globalQuery = it },
-                    label = { Text("Global konu/etiket (boşsa kendi alanında tarar)") },
+                    label = { Text("İsteğe bağlı konu (boşsa tutan videolarından arar)") },
                     singleLine = true,
                     colors = studioFieldColors(AccentCyan),
                     shape = RoundedCornerShape(10.dp),
@@ -588,7 +640,7 @@ fun XrayRadarScreen(
                 )
 
                 Button(
-                    onClick = { onHuntGlobal(globalQuery) },
+                    onClick = { onHuntGlobal(globalQuery, selectedScope, null) },
                     enabled = !isHunting,
                     colors = ButtonDefaults.buttonColors(containerColor = AccentCyan),
                     shape = RoundedCornerShape(12.dp),
@@ -597,90 +649,24 @@ fun XrayRadarScreen(
                     if (isHunting) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.Black)
                         Spacer(Modifier.width(8.dp))
-                        Text("Dünya Canlı Taranıyor (20–40 sn)...", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("${selectedScope.label} Benzer Viraller Taranıyor...", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     } else {
                         Icon(Icons.Rounded.TravelExplore, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Dünyadan Gerçek Viralleri Tara", color = Color.Black, fontWeight = FontWeight.Bold)
+                        Text("${selectedScope.label} • Benzer Viralleri Bul & Yaz", color = Color.Black, fontWeight = FontWeight.Bold)
                     }
                 }
 
                 globalHits.forEach { hit ->
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(BgDark)
-                            .border(1.dp, if (hit.isRealData) AccentGreen.copy(alpha = 0.45f) else BorderLine, RoundedCornerShape(12.dp))
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                if (hit.isRealData) {
-                                    Box(Modifier.clip(RoundedCornerShape(4.dp)).background(AccentGreen.copy(alpha = 0.18f)).padding(horizontal = 5.dp, vertical = 2.dp)) {
-                                        Text("GERÇEK", color = AccentGreen, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
-                                    }
-                                }
-                                Text(hit.coverText, color = AccentGold, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
-                            }
-                            Text("${hit.estimatedSeconds()} sn • ${hit.wordCount()} kel", color = AccentCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        }
-
-                        if (hit.realViews > 0 || hit.realLikes > 0) {
-                            Text(
-                                "Gerçek Performans: ${MetricsCalculator.formatCompact(hit.realViews)} izlenme • ${MetricsCalculator.formatCompact(hit.realLikes)} beğeni",
-                                color = AccentGreen,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-
-                        Text("Orijinal Viral: ${hit.sourceConcept}", color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        if (hit.whyViral.isNotBlank()) {
-                            Text(hit.whyViral, color = TextSub, fontSize = 11.sp, lineHeight = 16.sp)
-                        }
-                        Text(hit.script, color = TextMain, fontSize = 13.sp, lineHeight = 19.sp)
-
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (hit.sourceUrl.isNotBlank()) {
-                                OutlinedButton(
-                                    onClick = { openUrlSafe(ctx, hit.sourceUrl) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.weight(1f).height(34.dp)
-                                ) {
-                                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Orijinali Aç", color = AccentCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                            Button(
-                                onClick = { onSaveGlobalHitToStudio(hit) },
-                                colors = ButtonDefaults.buttonColors(containerColor = AccentGreen),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.weight(1f).height(34.dp)
-                            ) {
-                                Text("Stüdyoya At", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    clipboard.setText(AnnotatedString(hit.script))
-                                    Toast.makeText(ctx, "Metin kopyalandı", Toast.LENGTH_SHORT).show()
-                                },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.weight(0.9f).height(34.dp)
-                            ) {
-                                Text("Kopyala", color = TextMain, fontSize = 10.sp)
-                            }
-                        }
-                    }
+                    ViralTwinCard(
+                        hit = hit,
+                        onSaveToStudio = { chosenScript -> onSaveGlobalHitToStudio(hit, chosenScript) }
+                    )
                 }
             }
         }
 
+        // 3. TEK LİNK KLONLAYICI
         Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceCard),
             shape = RoundedCornerShape(14.dp),
@@ -720,6 +706,134 @@ fun XrayRadarScreen(
 }
 
 @Composable
+private fun ViralTwinCard(
+    hit: GlobalHit,
+    onSaveToStudio: (String) -> Unit
+) {
+    val ctx = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var variantIdx by remember(hit.id) { mutableStateOf(0) }
+
+    val activeScript = when (variantIdx) {
+        1 -> hit.scriptMystery.ifBlank { hit.script }
+        2 -> hit.scriptSave.ifBlank { hit.script }
+        else -> hit.script
+    }
+    val hasVariants = hit.scriptMystery.isNotBlank() || hit.scriptSave.isNotBlank()
+    val regionColor = if (hit.regionTag.contains("TÜRK", ignoreCase = true)) AccentPink else AccentGreen
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(BgDark)
+            .border(1.dp, regionColor.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+            .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(Modifier.clip(RoundedCornerShape(4.dp)).background(regionColor.copy(alpha = 0.20f)).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                    Text(hit.regionTag.ifBlank { "GLOBAL" }, color = regionColor, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                }
+                Text(hit.coverText, color = AccentGold, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text("${hit.estimatedSecondsFor(activeScript)} sn • ${hit.wordCountFor(activeScript)} kel", color = AccentCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        }
+
+        if (hit.matchedMyVideo.isNotBlank()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(AccentPurple.copy(alpha = 0.16f))
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
+            ) {
+                Text("Benzerlik: ${hit.matchedMyVideo}", color = TextMain, fontSize = 11.sp, lineHeight = 15.sp)
+            }
+        }
+
+        if (hit.realViews > 0 || hit.realLikes > 0) {
+            Text(
+                "Gerçek Video: ${MetricsCalculator.formatCompact(hit.realViews)} izlenme • ${MetricsCalculator.formatCompact(hit.realLikes)} beğeni",
+                color = AccentGreen,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        Text("Orijinal Konsept: ${hit.sourceConcept}", color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        if (hit.whyViral.isNotBlank()) {
+            Text(hit.whyViral, color = TextSub, fontSize = 11.sp, lineHeight = 16.sp)
+        }
+
+        if (hasVariants) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0 to "Vurucu", 1 to "Gizem", 2 to "Kaydet").forEach { (idx, label) ->
+                    val sel = variantIdx == idx
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (sel) AccentCyan else SurfaceCard)
+                            .clickable { variantIdx = idx }
+                            .padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(label, color = if (sel) Color.Black else TextSub, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+            }
+        }
+
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(SurfaceCard)
+                .padding(10.dp)
+        ) {
+            Text(activeScript, color = TextMain, fontSize = 13.sp, lineHeight = 19.sp)
+        }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (hit.sourceUrl.isNotBlank()) {
+                OutlinedButton(
+                    onClick = { openUrlSafe(ctx, hit.sourceUrl) },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.weight(1f).height(34.dp)
+                ) {
+                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Orijinali Aç", color = AccentCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Button(
+                onClick = { onSaveToStudio(activeScript) },
+                colors = ButtonDefaults.buttonColors(containerColor = AccentGreen),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.weight(1f).height(34.dp)
+            ) {
+                Text("Stüdyoya At", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+            OutlinedButton(
+                onClick = {
+                    clipboard.setText(AnnotatedString(activeScript))
+                    Toast.makeText(ctx, "Seçili metin kopyalandı", Toast.LENGTH_SHORT).show()
+                },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.weight(0.9f).height(34.dp)
+            ) {
+                Text("Kopyala", color = TextMain, fontSize = 10.sp)
+            }
+        }
+    }
+}
+
+@Composable
 private fun StatusPill(label: String, active: Boolean, modifier: Modifier = Modifier) {
     val col = if (active) AccentGreen else AccentGold
     Row(
@@ -742,7 +856,8 @@ private fun XrayProModalDialog(
     report: XrayReport?,
     initialTab: Int,
     onDismiss: () -> Unit,
-    onSaveCalculated: (XrayReport) -> Unit
+    onSaveCalculated: (XrayReport) -> Unit,
+    onFindTwinsForVideo: (ScrapedVideo) -> Unit
 ) {
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -776,6 +891,7 @@ private fun XrayProModalDialog(
 
     val accent = if (platform == "TikTok") AccentPink else AccentPurple
     val scrapedVideos = report?.videos.orEmpty()
+    val medianBase = (report?.medianViews ?: 0L).let { if (it > 0) it else vVal }.coerceAtLeast(1L)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -843,7 +959,8 @@ private fun XrayProModalDialog(
                     val scoreColor = when {
                         liveCalc.viralScore >= 75 -> AccentGreen
                         liveCalc.viralScore >= 50 -> AccentCyan
-                        else -> AccentGold
+                        liveCalc.viralScore > 0 -> AccentGold
+                        else -> AccentPink
                     }
                     Row(
                         Modifier
@@ -859,7 +976,7 @@ private fun XrayProModalDialog(
                             Text("GERÇEK VİRAL SKOR", color = TextSub, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             Text(liveCalc.verdictLabel, color = scoreColor, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
                             Text(
-                                "Takipçi: ${MetricsCalculator.formatCompact(fVal)} • Ort. İzlenme: ${MetricsCalculator.formatCompact(vVal)}",
+                                "Takipçi: ${MetricsCalculator.formatCompact(fVal)} • Taban(Medyan): ${MetricsCalculator.formatCompact(report?.medianViews ?: vVal)}",
                                 color = TextSub,
                                 fontSize = 11.sp
                             )
@@ -876,13 +993,31 @@ private fun XrayProModalDialog(
                     }
 
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        KpiMiniBox("Etkileşim", "%${String.format(Locale.US, "%.1f", liveCalc.engagementRate)}", AccentCyan, Modifier.weight(1f))
+                        KpiMiniBox("Ort. İzlenme", MetricsCalculator.formatCompact(vVal), AccentCyan, Modifier.weight(1f))
                         KpiMiniBox("Keşfet Çarpanı", "${String.format(Locale.US, "%.1f", liveCalc.viewToFollowerRatio)}x", AccentGold, Modifier.weight(1f))
-                        KpiMiniBox("Ort. Beğeni", MetricsCalculator.formatCompact(lVal), AccentGreen, Modifier.weight(1f))
+                        KpiMiniBox("Etkileşim", "%${String.format(Locale.US, "%.1f", liveCalc.engagementRate)}", AccentGreen, Modifier.weight(1f))
                     }
 
                     when (activeTab) {
                         0 -> {
+                            // 4 Ayrı Algoritma Sinyali
+                            if (report != null && (report.likeRate > 0 || report.commentRate > 0 || report.saveRate > 0 || report.shareRate > 0)) {
+                                Card(colors = CardDefaults.cardColors(containerColor = SurfaceCard), shape = RoundedCornerShape(14.dp)) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("4 Ayrı Keşfet Sinyali", color = AccentGold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            KpiMiniBox("Beğeni", "%${String.format(Locale.US, "%.1f", report.likeRate)}", AccentPink, Modifier.weight(1f))
+                                            KpiMiniBox("Yorum", "%${String.format(Locale.US, "%.2f", report.commentRate)}", AccentCyan, Modifier.weight(1f))
+                                            KpiMiniBox("Kaydetme", "%${String.format(Locale.US, "%.2f", report.saveRate)}", AccentGreen, Modifier.weight(1f))
+                                            KpiMiniBox("Paylaşım", "%${String.format(Locale.US, "%.2f", report.shareRate)}", AccentGold, Modifier.weight(1f))
+                                        }
+                                        if (report.bestDurationNote.isNotBlank()) {
+                                            Text(report.bestDurationNote, color = AccentCyan, fontSize = 11.sp, lineHeight = 16.sp)
+                                        }
+                                    }
+                                }
+                            }
+
                             Card(colors = CardDefaults.cardColors(containerColor = SurfaceCard), shape = RoundedCornerShape(14.dp)) {
                                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text("Algoritma Kırılımı", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -919,7 +1054,7 @@ private fun XrayProModalDialog(
                             if (scrapedVideos.isEmpty()) {
                                 Card(colors = CardDefaults.cardColors(containerColor = SurfaceCard), shape = RoundedCornerShape(14.dp)) {
                                     Text(
-                                        "Tek tek video verisi henüz çekilmemiş. Beyin sekmesine ücretsiz Apify Token ekleyip 'Gerçek Videoları Çek & Hesapla' butonuna bastığında son videoların burada gerçek izlenmeleriyle sıralanır.",
+                                        "Tek tek video verisi henüz çekilmemiş. Gerçek Videoları Çek & Hesapla butonuna bastığında videoların burada patlama çarpanıyla sıralanır.",
                                         color = TextSub,
                                         fontSize = 12.sp,
                                         lineHeight = 18.sp,
@@ -927,16 +1062,19 @@ private fun XrayProModalDialog(
                                     )
                                 }
                             } else {
-                                val avgBase = vVal.coerceAtLeast(1L)
                                 scrapedVideos.forEachIndexed { idx, vid ->
+                                    val mult = if (vid.views > 0) vid.views.toDouble() / medianBase.toDouble() else 0.0
+                                    val multStr = String.format(Locale.US, "%.1fx", mult)
                                     val statusText = when {
-                                        vid.views >= avgBase * 1.4 -> "PATLADI"
-                                        vid.views >= avgBase * 0.7 -> "İYİ"
-                                        else -> "DÜŞÜK"
+                                        vid.views == 0L -> "0 İZLENME"
+                                        mult >= 1.6 -> "$multStr PATLADI"
+                                        mult >= 0.8 -> "$multStr NORMAL"
+                                        else -> "$multStr DÜŞÜK"
                                     }
-                                    val statusColor = when (statusText) {
-                                        "PATLADI" -> AccentGreen
-                                        "İYİ" -> AccentCyan
+                                    val statusColor = when {
+                                        vid.views == 0L -> AccentPink
+                                        mult >= 1.6 -> AccentGreen
+                                        mult >= 0.8 -> AccentCyan
                                         else -> AccentPink
                                     }
                                     Card(
@@ -952,17 +1090,34 @@ private fun XrayProModalDialog(
                                                 }
                                             }
                                             Text(vid.title, color = TextMain, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 17.sp)
-                                            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                                                Text(
-                                                    "İzlenme: ${MetricsCalculator.formatCompact(vid.views)} • Beğeni: ${MetricsCalculator.formatCompact(vid.likes)} • Yorum: ${vid.comments} • ER: %${String.format(Locale.US, "%.1f", vid.engagementRate)}",
-                                                    color = AccentGold,
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.weight(1f)
-                                                )
+                                            Text(
+                                                "İzlenme: ${MetricsCalculator.formatCompact(vid.views)} • Beğeni: ${MetricsCalculator.formatCompact(vid.likes)} • Yorum: ${vid.comments} • Kayd: ${vid.saves}",
+                                                color = AccentGold,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Button(
+                                                    onClick = { onFindTwinsForVideo(vid) },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = AccentCyan),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    modifier = Modifier.weight(1f).height(32.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.TravelExplore, contentDescription = null, tint = Color.Black, modifier = Modifier.size(14.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("İkizini Bul & Yaz", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                                }
                                                 if (vid.url.isNotBlank()) {
-                                                    IconButton(onClick = { openUrlSafe(ctx, vid.url) }, modifier = Modifier.size(28.dp)) {
-                                                        Icon(Icons.Rounded.OpenInNew, contentDescription = "Videoyu Aç", tint = AccentCyan, modifier = Modifier.size(16.dp))
+                                                    OutlinedButton(
+                                                        onClick = { openUrlSafe(ctx, vid.url) },
+                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        modifier = Modifier.height(32.dp)
+                                                    ) {
+                                                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(14.dp))
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text("Aç", color = AccentCyan, fontSize = 10.sp)
                                                     }
                                                 }
                                             }
@@ -994,6 +1149,7 @@ private fun XrayProModalDialog(
                                                 handle = handle,
                                                 followers = fVal,
                                                 avgViews = vVal,
+                                                medianViews = if (base.medianViews > 0) base.medianViews else vVal,
                                                 avgLikes = lVal,
                                                 avgComments = cVal,
                                                 avgSaves = sVal,
@@ -1064,11 +1220,11 @@ private fun KpiMiniBox(title: String, value: String, color: Color, modifier: Mod
             .clip(RoundedCornerShape(12.dp))
             .background(SurfaceCard)
             .border(1.dp, BorderLine, RoundedCornerShape(12.dp))
-            .padding(vertical = 10.dp, horizontal = 8.dp),
+            .padding(vertical = 9.dp, horizontal = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        Text(value, color = color, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+        Text(value, color = color, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(title, color = TextSub, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
