@@ -8,8 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -54,6 +53,286 @@ private fun categoryIcon(cat: StudioCategory): ImageVector = when (cat) {
     StudioCategory.ASK_BEREKET -> Icons.Rounded.Favorite
     StudioCategory.BURC -> Icons.Rounded.Star
     StudioCategory.GLOBAL -> Icons.Rounded.Public
+}
+
+@Composable
+fun ManagerChatScreen(
+    messages: List<ChatMessage>,
+    isBusy: Boolean,
+    errorMessage: String?,
+    onSend: (String, Uri?, String) -> Unit,
+    onClearChat: () -> Unit
+) {
+    val ctx = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val listState = rememberLazyListState()
+
+    var inputText by remember { mutableStateOf("") }
+    var pendingUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingLabel by remember { mutableStateOf("") }
+
+    val mediaPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val mime = ctx.contentResolver.getType(uri).orEmpty().lowercase()
+            pendingUri = uri
+            pendingLabel = if (mime.startsWith("video/")) "Video eklendi" else "Görsel eklendi"
+            Toast.makeText(ctx, "$pendingLabel, sorunu yazıp gönder", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    LaunchedEffect(messages.size, isBusy) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
+
+    Column(Modifier.fillMaxSize().background(BgDark)) {
+        // Üst Başlık
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(RailBg)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Sosyal Medya Yöneticin", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                Text("TikTok & Instagram koçun • Yazış veya video/görsel at", color = AccentCyan, fontSize = 11.sp)
+            }
+            if (messages.isNotEmpty()) {
+                IconButton(onClick = onClearChat) {
+                    Icon(Icons.Rounded.Delete, contentDescription = "Sohbeti Temizle", tint = TextSub)
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(BorderLine))
+
+        if (!errorMessage.isNullOrBlank()) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = AccentPink.copy(alpha = 0.14f)),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(errorMessage, color = AccentPink, fontSize = 12.sp, modifier = Modifier.padding(10.dp))
+            }
+        }
+
+        // Mesaj Listesi
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
+            contentPadding = PaddingValues(vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (messages.isEmpty()) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth().border(1.dp, BorderLine, RoundedCornerShape(16.dp))
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Hazırım, neyin üstüne gidelim?", color = AccentCyan, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "Hesapların, içerik stratejin, yeni video fikri veya çektiğin bir videonun eksikleri hakkında sınırsız konuşabiliriz. Aşağıdan bir konu seç veya doğrudan yaz:",
+                                color = TextSub,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp
+                            )
+                            val starters = listOf(
+                                "TikTok ve Instagram hesabımı büyütmek için bu hafta neye odaklanayım?",
+                                "Bugün çekebileceğim 12 saniyelik en güçlü video fikrini konuşalım",
+                                "Son videolarımın izlenmesi düştü, neleri kontrol etmeliyim?"
+                            )
+                            starters.forEach { q ->
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(BgDark)
+                                        .border(1.dp, BorderLine, RoundedCornerShape(10.dp))
+                                        .clickable { onSend(q, null, "") }
+                                        .padding(10.dp)
+                                ) {
+                                    Text(q, color = TextMain, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                items(messages, key = { it.id }) { msg ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (msg.isUser) Arrangement.End else Arrangement.Start
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth(0.86f)
+                                .clip(
+                                    RoundedCornerShape(
+                                        topStart = 16.dp,
+                                        topEnd = 16.dp,
+                                        bottomStart = if (msg.isUser) 16.dp else 4.dp,
+                                        bottomEnd = if (msg.isUser) 4.dp else 16.dp
+                                    )
+                                )
+                                .background(if (msg.isUser) AccentPink.copy(alpha = 0.22f) else SurfaceCard)
+                                .border(
+                                    1.dp,
+                                    if (msg.isUser) AccentPink.copy(alpha = 0.55f) else BorderLine,
+                                    RoundedCornerShape(
+                                        topStart = 16.dp,
+                                        topEnd = 16.dp,
+                                        bottomStart = if (msg.isUser) 16.dp else 4.dp,
+                                        bottomEnd = if (msg.isUser) 4.dp else 16.dp
+                                    )
+                                )
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                                Text(
+                                    if (msg.isUser) "Sen" else "Yönetici AI",
+                                    color = if (msg.isUser) AccentPink else AccentCyan,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                if (!msg.isUser) {
+                                    Icon(
+                                        Icons.Rounded.ContentCopy,
+                                        contentDescription = "Kopyala",
+                                        tint = TextSub,
+                                        modifier = Modifier
+                                            .size(15.dp)
+                                            .clickable {
+                                                clipboard.setText(AnnotatedString(msg.text))
+                                                Toast.makeText(ctx, "Yanıt kopyalandı", Toast.LENGTH_SHORT).show()
+                                            }
+                                    )
+                                }
+                            }
+                            if (msg.attachmentLabel.isNotBlank()) {
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(AccentGold.copy(alpha = 0.16f))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(msg.attachmentLabel, color = AccentGold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Text(msg.text, color = TextMain, fontSize = 13.sp, lineHeight = 19.sp)
+                        }
+                    }
+                }
+            }
+
+            if (isBusy) {
+                item {
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(SurfaceCard)
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = AccentCyan)
+                        Text("Yöneticin düşünüyor...", color = AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // Alt Yazma Alanı
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(RailBg)
+                .border(1.dp, BorderLine)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (pendingUri != null) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(AccentGold.copy(alpha = 0.14f))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(pendingLabel, color = AccentGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "Kaldır",
+                        tint = AccentGold,
+                        modifier = Modifier.size(16.dp).clickable {
+                            pendingUri = null
+                            pendingLabel = ""
+                        }
+                    )
+                }
+            }
+
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                IconButton(
+                    onClick = { mediaPicker.launch(arrayOf("image/*", "video/*")) },
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(SurfaceCard)
+                ) {
+                    Icon(Icons.Rounded.Videocam, contentDescription = "Video veya Görsel Ekle", tint = AccentGold)
+                }
+
+                OutlinedTextField(
+                    value = inputText,
+                    onValueChange = { inputText = it },
+                    placeholder = { Text("Yöneticinle konuş...", fontSize = 13.sp, color = TextSub) },
+                    colors = studioFieldColors(AccentCyan),
+                    maxLines = 4,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                )
+
+                IconButton(
+                    onClick = {
+                        if (!isBusy && (inputText.isNotBlank() || pendingUri != null)) {
+                            val textToSend = inputText.trim()
+                            val uriToSend = pendingUri
+                            val labelToSend = pendingLabel
+                            inputText = ""
+                            pendingUri = null
+                            pendingLabel = ""
+                            onSend(textToSend, uriToSend, labelToSend)
+                        }
+                    },
+                    enabled = !isBusy && (inputText.isNotBlank() || pendingUri != null),
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (!isBusy && (inputText.isNotBlank() || pendingUri != null)) AccentCyan else SurfaceCard)
+                ) {
+                    Icon(
+                        Icons.Rounded.Send,
+                        contentDescription = "Gönder",
+                        tint = if (!isBusy && (inputText.isNotBlank() || pendingUri != null)) Color.Black else TextSub
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -151,7 +430,6 @@ fun XrayRadarScreen(
             }
         }
 
-        // Platform Seçimi
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("TikTok" to AccentPink, "Instagram" to AccentPurple).forEach { (plat, col) ->
                 val active = selectedPlatform == plat
@@ -181,7 +459,6 @@ fun XrayRadarScreen(
             }
         }
 
-        // BÖLÜM 1: Profil & Video Röntgeni (Ekran Görüntüsü Okuyucu)
         Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceCard),
             shape = RoundedCornerShape(14.dp),
@@ -305,7 +582,6 @@ fun XrayRadarScreen(
             }
         }
 
-        // BÖLÜM 2: Canlı Global Viral Avcısı
         Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceCard),
             shape = RoundedCornerShape(14.dp),
@@ -397,7 +673,6 @@ fun XrayRadarScreen(
             }
         }
 
-        // BÖLÜM 3: Tek Linkle Klonla
         Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceCard),
             shape = RoundedCornerShape(14.dp),
@@ -490,7 +765,6 @@ private fun XrayProModalDialog(
                 .border(1.5.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(22.dp))
         ) {
             Column(Modifier.fillMaxSize()) {
-                // Üst Başlık Bandı
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -519,7 +793,6 @@ private fun XrayProModalDialog(
                     }
                 }
 
-                // Sekme Seçici (Röntgen Raporu / Canlı Hesaplayıcı)
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -549,7 +822,6 @@ private fun XrayProModalDialog(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Üst Karar & Viral Skor Kartı (Her iki sekmede de canlı görünür)
                     val scoreColor = when {
                         liveCalc.viralScore >= 75 -> AccentGreen
                         liveCalc.viralScore >= 50 -> AccentCyan
@@ -589,7 +861,6 @@ private fun XrayProModalDialog(
                         }
                     }
 
-                    // 3'lü KPI Izgarası
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         KpiMiniBox(
                             title = "Etkileşim",
@@ -612,7 +883,6 @@ private fun XrayProModalDialog(
                     }
 
                     if (activeTab == 0) {
-                        // İlerleme Çubukları
                         Card(colors = CardDefaults.cardColors(containerColor = SurfaceCard), shape = RoundedCornerShape(14.dp)) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text("Algoritma Kırılımı", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -660,7 +930,6 @@ private fun XrayProModalDialog(
                             }
                         }
                     } else {
-                        // Canlı Hesaplayıcı Sekmesi
                         Card(colors = CardDefaults.cardColors(containerColor = SurfaceCard), shape = RoundedCornerShape(14.dp)) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                                 Text("$platform Gerçek Metrik Hesaplayıcı", color = AccentGold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -716,7 +985,6 @@ private fun XrayProModalDialog(
                     }
                 }
 
-                // Alt Aksiyon Çubuğu
                 Row(
                     Modifier
                         .fillMaxWidth()
