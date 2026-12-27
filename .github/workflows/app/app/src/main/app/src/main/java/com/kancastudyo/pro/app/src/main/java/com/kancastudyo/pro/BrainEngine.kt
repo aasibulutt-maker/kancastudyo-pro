@@ -27,11 +27,19 @@ object BrainEngine {
     private data class TavilySnippet(
         val title: String,
         val url: String,
-        val content: String
+        val content: String,
+        val region: String
+    )
+
+    private data class TwinSearchPlan(
+        val trTags: List<String>,
+        val trQuery: String,
+        val globalTags: List<String>,
+        val globalQuery: String
     )
 
     // =========================================================================
-    // 1. GERÇEK PROFİL & VİDEO RÖNTGENİ (APIFY CANLI VERİ + EKRAN GÖRÜNTÜSÜ YEDEĞİ)
+    // 1. GERÇEK PROFİL & İSTATİSTİK RÖNTGENİ (MEDYAN + 4 SİNYAL + SÜRE ANALİZİ)
     // =========================================================================
     suspend fun analyzeProfileRealOrVisual(
         ctx: Context,
@@ -44,7 +52,6 @@ object BrainEngine {
         val cleanUser = normalizeHandle(handle)
         val apifyToken = config.apifyToken.trim()
 
-        // A) APIFY TOKEN VARSA -> GERÇEK VİDEOLARI CANLI ÇEK VE GERÇEK MATEMATİKLE HESAPLA
         if (apifyToken.length > 10 && cleanUser.isNotBlank()) {
             val scrapeRes = if (platform.equals("TikTok", ignoreCase = true)) {
                 scrapeTikTokProfileApify(apifyToken, cleanUser)
@@ -64,7 +71,6 @@ object BrainEngine {
             }
         }
 
-        // B) APIFY YOKSA VE EKRAN GÖRÜNTÜSÜ SEÇİLDİYSE -> GÖRSEL RÖNTGEN
         val base64List = uris.take(4).mapNotNull { encodeUriToBase64Jpeg(ctx, it) }
         if (base64List.isNotEmpty()) {
             val prompt = """
@@ -108,13 +114,19 @@ SADECE geçerli bir JSON objesi döndür:
         extraNote: String
     ): Result<XrayReport> {
         val sortedByViews = bundle.videos.sortedByDescending { if (it.views > 0) it.views else it.likes }
-        val videosWithViews = bundle.videos.filter { it.views > 0 }
-        val avgViews = if (videosWithViews.isNotEmpty()) {
-            videosWithViews.sumOf { it.views } / videosWithViews.size
-        } else 0L
+        val viewsList = bundle.videos.map { it.views }.filter { it > 0 }
+        val avgViews = if (viewsList.isNotEmpty()) viewsList.sum() / viewsList.size else 0L
+        val medianViews = MetricsCalculator.median(viewsList)
         val avgLikes = bundle.videos.sumOf { it.likes } / bundle.videos.size
         val avgComments = bundle.videos.sumOf { it.comments } / bundle.videos.size
         val avgSaves = bundle.videos.sumOf { it.saves + it.shares } / bundle.videos.size
+
+        val totalViews = bundle.videos.sumOf { it.views }.coerceAtLeast(0L)
+        val likeRate = if (totalViews > 0) bundle.videos.sumOf { it.likes } * 100.0 / totalViews else 0.0
+        val commentRate = if (totalViews > 0) bundle.videos.sumOf { it.comments } * 100.0 / totalViews else 0.0
+        val saveRate = if (totalViews > 0) bundle.videos.sumOf { it.saves } * 100.0 / totalViews else 0.0
+        val shareRate = if (totalViews > 0) bundle.videos.sumOf { it.shares } * 100.0 / totalViews else 0.0
+        val bestDuration = MetricsCalculator.bestDurationAnalysis(bundle.videos)
 
         val calc = MetricsCalculator.compute(
             platform = platform,
@@ -125,9 +137,11 @@ SADECE geçerli bir JSON objesi döndür:
             avgSaves = avgSaves
         )
 
-        val videoTableText = sortedByViews.take(12).mapIndexed { idx, v ->
+        val medBase = medianViews.coerceAtLeast(1L).toDouble()
+        val videoTableText = sortedByViews.take(15).mapIndexed { idx, v ->
+            val mult = if (medianViews > 0) String.format(Locale.US, "%.1fx", v.views / medBase) else "0x"
             val cleanTitle = v.title.replace("\n", " ").take(95).ifBlank { "(Başlıksız video)" }
-            "${idx + 1}. [${v.views} izlenme | ${v.likes} beğeni | ${v.comments} yorum | ${v.saves + v.shares} kayd/payl | ${v.durationSec}sn | ER %${String.format(Locale.US, "%.1f", v.engagementRate)}] $cleanTitle"
+            "${idx + 1}. [$mult taban | ${v.views} izlenme | ${v.likes} beğeni | ${v.comments} yorum | ${v.saves} kayd | ${v.shares} payl | ${v.durationSec}sn] $cleanTitle"
         }.joinToString("\n")
 
         val prompt = """
@@ -136,8 +150,10 @@ Aşağıda $displayHandle hesabından CANLI ÇEKİLMİŞ GERÇEK son ${bundle.vi
 
 GERÇEK ÖZET:
 - Takipçi: ${bundle.followers}
-- Ort. İzlenme: $avgViews | Ort. Beğeni: $avgLikes | Ort. Yorum: $avgComments | Ort. Kayd/Paylaşım: $avgSaves
-- Hesaplanan Etkileşim Oranı: %${String.format(Locale.US, "%.1f", calc.engagementRate)} | Keşfet Çarpanı: ${String.format(Locale.US, "%.2f", calc.viewToFollowerRatio)}x | Viral Skor: ${calc.viralScore}/100
+- Medyan (Gerçek Taban) İzlenme: $medianViews | Ort. İzlenme: $avgViews
+- 4 Sinyal: Beğeni %${String.format(Locale.US, "%.2f", likeRate)} | Yorum %${String.format(Locale.US, "%.2f", commentRate)} | Kaydetme %${String.format(Locale.US, "%.2f", saveRate)} | Paylaşım %${String.format(Locale.US, "%.2f", shareRate)}
+- Süre Analizi: ${bestDuration.ifBlank { "Yeterli süre verisi yok" }}
+- Viral Skor: ${calc.viralScore}/100 (${calc.verdictLabel})
 - Kullanıcı Ek Sorusu: ${extraNote.ifBlank { "Yok" }}
 
 CANLI ÇEKİLEN VİDEOLAR (EN YÜKSEKTEN EN DÜŞÜĞE):
@@ -145,16 +161,16 @@ $videoTableText
 
 SADECE geçerli bir JSON objesi döndür (markdown bloğu veya ekstra metin yazma):
 {
-  "summary": "Gerçek rakamlarla 3-4 net cümlelik profil teşhisi (en çok izlenen ve en düşük kalan videoya somut atıf yap)",
-  "whatWorked": "En çok izlenen gerçek videoların ortak konusu, süresi ve kanca formülü",
-  "whatFailed": "En az izlenen gerçek videoların neden takıldığı",
+  "summary": "Gerçek medyan, 4 sinyal ve süre verisiyle 3-4 net cümlelik teşhis",
+  "whatWorked": "Tabanının kat kat üstüne çıkan patlayan videoların ortak kanca, konu ve süre formülü",
+  "whatFailed": "Tabanın altında kalan videoların neden düştüğü",
   "dnaPatch": "Bu gerçek verilere göre güncellenmiş 1-2 cümlelik Viral DNA formülü",
-  "nextAction": "Bu hafta en yüksek izlenme getirecek 10-15 sn somut video konusu"
+  "nextAction": "En çok tutan video kalıbına göre bugün çekilmesi gereken 10-15 sn somut fikir"
 }
         """.trimIndent()
 
         val aiRes = callAi(config, prompt)
-        var summary = "${bundle.videos.size} gerçek $platform videosu canlı çekilip hesaplandı. Ortalama izlenme ${MetricsCalculator.formatCompact(avgViews)}, etkileşim %${String.format(Locale.US, "%.1f", calc.engagementRate)}."
+        var summary = "${bundle.videos.size} gerçek $platform videosu çekildi. Medyan taban ${MetricsCalculator.formatCompact(medianViews)}, ortalama ${MetricsCalculator.formatCompact(avgViews)} izlenme."
         var whatWorked = sortedByViews.firstOrNull()?.let { "En yüksek video (${MetricsCalculator.formatCompact(it.views)} izlenme): ${it.title.take(100)}" } ?: ""
         var whatFailed = sortedByViews.lastOrNull()?.let { "En düşük video (${MetricsCalculator.formatCompact(it.views)} izlenme): ${it.title.take(100)}" } ?: ""
         var dnaPatch = ""
@@ -187,9 +203,15 @@ SADECE geçerli bir JSON objesi döndür (markdown bloğu veya ekstra metin yazm
             nextAction = nextAction,
             followers = bundle.followers,
             avgViews = avgViews,
+            medianViews = medianViews,
             avgLikes = avgLikes,
             avgComments = avgComments,
             avgSaves = avgSaves,
+            likeRate = likeRate,
+            commentRate = commentRate,
+            saveRate = saveRate,
+            shareRate = shareRate,
+            bestDurationNote = bestDuration,
             engagementRate = calc.engagementRate,
             viewToFollowerRatio = calc.viewToFollowerRatio,
             viralScore = calc.viralScore,
@@ -205,125 +227,188 @@ SADECE geçerli bir JSON objesi döndür (markdown bloğu veya ekstra metin yazm
     }
 
     // =========================================================================
-    // 2. GERÇEK GLOBAL VİRAL AVCISI (APIFY CANLI VİDEO + TAVILY CANLI WEB)
+    // 2. VİRAL İKİZ AVCISI (SEÇMELİ: TÜMÜ / TÜRKİYE / GLOBAL + 3 SEVİYE METİN)
     // =========================================================================
-    suspend fun huntGlobalVirals(
+    suspend fun huntViralTwins(
         config: BrainConfig,
         platform: String,
+        scope: TwinScope,
         customQuery: String,
-        xraySummary: String
+        myReport: XrayReport?,
+        seedVideo: ScrapedVideo?
     ): Result<List<GlobalHit>> = withContext(Dispatchers.IO) {
         val apifyToken = config.apifyToken.trim()
         val tavilyKey = config.tavilyKey.trim()
 
         if (apifyToken.length <= 10 && tavilyKey.length <= 10) {
             return@withContext Result.failure(
-                Exception("Gerçek global viral taraması için Beyin sekmesine ücretsiz Apify Token veya Tavily Anahtarı eklemelisin.")
+                Exception("Gerçek viral ikiz taraması için Beyin sekmesine ücretsiz Apify Token veya Tavily Anahtarı eklemelisin.")
             )
         }
 
-        val scrapedVirals = mutableListOf<ScrapedVideo>()
-        var apifyErr = ""
-        if (apifyToken.length > 10) {
-            val res = if (platform.equals("TikTok", ignoreCase = true)) {
-                scrapeGlobalTikTokApify(apifyToken, customQuery)
-            } else {
-                scrapeGlobalInstagramApify(apifyToken, customQuery)
+        val myWinners: List<ScrapedVideo> = when {
+            seedVideo != null -> listOf(seedVideo)
+            myReport != null && myReport.videos.isNotEmpty() -> {
+                myReport.videos
+                    .sortedByDescending { if (it.views > 0) it.views else it.likes * 10 }
+                    .take(3)
             }
-            res.onSuccess { list -> scrapedVirals.addAll(list) }
-                .onFailure { err -> apifyErr = err.message ?: "" }
+            else -> emptyList()
         }
 
-        val webTrends = mutableListOf<TavilySnippet>()
-        var tavilyErr = ""
-        if (tavilyKey.length > 10) {
-            val q = if (customQuery.isBlank()) {
-                "viral $platform short videos manifestation numerology energy ritual astrology trends"
-            } else {
-                "viral $platform trend $customQuery"
-            }
-            searchTavily(tavilyKey, q)
-                .onSuccess { webTrends.addAll(it) }
-                .onFailure { err -> tavilyErr = err.message ?: "" }
-        }
-
-        if (scrapedVirals.isEmpty() && webTrends.isEmpty()) {
-            val detail = listOf(apifyErr, tavilyErr).filter { it.isNotBlank() }.joinToString(" | ")
-            return@withContext Result.failure(
-                Exception("Canlı global veri çekilemedi. ${detail.ifBlank { "Anahtarlarını kontrol edip tekrar dene." }}")
-            )
-        }
-
-        val topVirals = scrapedVirals
-            .sortedByDescending { if (it.views > 0) it.views else it.likes * 10 }
-            .take(8)
-
-        val viralDataBlock = if (topVirals.isNotEmpty()) {
-            topVirals.mapIndexed { idx, v ->
-                "VİDEO #${idx + 1} | İzlenme: ${v.views} | Beğeni: ${v.likes} | Yorum: ${v.comments} | Süre: ${v.durationSec}sn | Link: ${v.url} | Açıklama: ${v.title.replace("\n", " ").take(140)}"
+        val myWinnersBlock = if (myWinners.isNotEmpty()) {
+            myWinners.mapIndexed { idx, v ->
+                "BENİM TUTAN VİDEOM #${idx + 1} (${v.views} izlenme, ${v.likes} beğeni, ${v.durationSec}sn): ${v.title.replace("\n", " ").take(130)}"
             }.joinToString("\n")
         } else {
-            "(Apify video sonucu yok)"
+            "Henüz çekilmiş profil videosu yok; Viral DNA'yı temel al: ${config.viralDna}"
         }
+
+        val plan = buildTwinSearchPlan(config, customQuery, myWinners)
+        val scrapedTwins = mutableListOf<ScrapedVideo>()
+        val webTrends = mutableListOf<TavilySnippet>()
+        val errors = mutableListOf<String>()
+
+        val runTurkey = scope == TwinScope.ALL || scope == TwinScope.TURKEY
+        val runGlobal = scope == TwinScope.ALL || scope == TwinScope.GLOBAL
+        val perRegionLimit = if (scope == TwinScope.ALL) 8 else 12
+
+        if (apifyToken.length > 10) {
+            if (runTurkey) {
+                val resTr = if (platform.equals("TikTok", ignoreCase = true)) {
+                    scrapeRegionTikTokApify(apifyToken, plan.trTags, plan.trQuery, perRegionLimit, "TÜRKİYE")
+                } else {
+                    scrapeRegionInstagramApify(apifyToken, plan.trTags, perRegionLimit, "TÜRKİYE")
+                }
+                resTr.onSuccess { scrapedTwins.addAll(it) }
+                    .onFailure { errors.add(it.message ?: "TR Apify hatası") }
+            }
+            if (runGlobal) {
+                val resGl = if (platform.equals("TikTok", ignoreCase = true)) {
+                    scrapeRegionTikTokApify(apifyToken, plan.globalTags, plan.globalQuery, perRegionLimit, "GLOBAL")
+                } else {
+                    scrapeRegionInstagramApify(apifyToken, plan.globalTags, perRegionLimit, "GLOBAL")
+                }
+                resGl.onSuccess { scrapedTwins.addAll(it) }
+                    .onFailure { errors.add(it.message ?: "Global Apify hatası") }
+            }
+        }
+
+        if (tavilyKey.length > 10) {
+            if (runTurkey) {
+                searchTavily(tavilyKey, "türkiye viral $platform ${plan.trQuery}", "TÜRKİYE")
+                    .onSuccess { webTrends.addAll(it) }
+                    .onFailure { errors.add(it.message ?: "TR Tavily hatası") }
+            }
+            if (runGlobal) {
+                searchTavily(tavilyKey, "viral $platform ${plan.globalQuery} trending short video", "GLOBAL")
+                    .onSuccess { webTrends.addAll(it) }
+                    .onFailure { errors.add(it.message ?: "Global Tavily hatası") }
+            }
+        }
+
+        // Kullanıcının kendi hesabındaki videoları ikiz listesinden çıkar
+        val myHandleClean = normalizeHandle(myReport?.handle ?: if (platform == "TikTok") config.tiktokHandle else config.instagramHandle)
+        val filteredTwins = scrapedTwins
+            .filterNot { myHandleClean.isNotBlank() && it.author.equals(myHandleClean, ignoreCase = true) }
+            .distinctBy { it.url.ifBlank { it.title } }
+            .sortedByDescending { if (it.views > 0) it.views else it.likes * 10 }
+
+        if (filteredTwins.isEmpty() && webTrends.isEmpty()) {
+            return@withContext Result.failure(
+                Exception("Canlı benzer viral çekilemedi. ${errors.joinToString(" | ").take(160)}")
+            )
+        }
+
+        val selectedTwins = if (scope == TwinScope.ALL) {
+            val trTop = filteredTwins.filter { it.region == "TÜRKİYE" }.take(5)
+            val glTop = filteredTwins.filter { it.region == "GLOBAL" }.take(5)
+            (trTop + glTop).ifEmpty { filteredTwins.take(10) }
+        } else {
+            filteredTwins.take(10)
+        }
+
+        val viralDataBlock = if (selectedTwins.isNotEmpty()) {
+            selectedTwins.mapIndexed { idx, v ->
+                "VİRAL #${idx + 1} [${v.region}] | İzlenme: ${v.views} | Beğeni: ${v.likes} | Yorum: ${v.comments} | Süre: ${v.durationSec}sn | Link: ${v.url} | İçerik: ${v.title.replace("\n", " ").take(140)}"
+            }.joinToString("\n")
+        } else "(Video sonucu yok)"
 
         val webDataBlock = if (webTrends.isNotEmpty()) {
-            webTrends.take(6).mapIndexed { idx, t ->
-                "WEB #${idx + 1} | Başlık: ${t.title} | Link: ${t.url} | Özet: ${t.content.replace("\n", " ").take(180)}"
+            webTrends.take(8).mapIndexed { idx, t ->
+                "WEB #${idx + 1} [${t.region}] | Başlık: ${t.title} | Link: ${t.url} | Özet: ${t.content.replace("\n", " ").take(170)}"
             }.joinToString("\n")
-        } else {
-            "(Tavily web sonucu yok)"
+        } else "(Web sonucu yok)"
+
+        val scopeInstruction = when (scope) {
+            TwinScope.TURKEY -> "SADECE TÜRKİYE kaynaklarından seç ('regionTag': 'TÜRKİYE')."
+            TwinScope.GLOBAL -> "SADECE GLOBAL kaynaklardan seç ('regionTag': 'GLOBAL')."
+            TwinScope.ALL -> "Hem TÜRKİYE hem GLOBAL kaynaklardan dengeli seç (örneğin 2 TÜRKİYE + 2 GLOBAL)."
         }
 
         val prompt = """
-Sen global viral analiz uzmanı ve 10-15 saniyelik kısa video metin yazarısın.
-Aşağıda şu an internetten ve $platform üzerinden CANLI ÇEKİLMİŞ GERÇEK global viral videolar ve güncel web trendleri var.
+Sen dünyanın en keskin kısa video senaristisin ve "Viral İkiz Avcısı" motorusun.
+Kullanıcının en çok tutan gerçek videolarına benzeyen, şu an $platform ve web'de CANLI ÇEKİLMİŞ gerçek viral videolar aşağıda.
 
-GÖREVİN:
-Bu GERÇEK kaynaklardan en yüksek potansiyelli 4 tanesini seç, gerçek linkini ve izlenme/beğeni rakamlarını AYNEN koru ve kullanıcının tarzına uygun 10-15 saniyelik Türkçe çekim kartına çevir.
+KULLANICININ TUTAN VİDEOLARI:
+$myWinnersBlock
 
-KULLANICI VİRAL DNA'SI: ${config.viralDna}
-PROFİL RÖNTGENİ ÖZETİ: ${xraySummary.ifBlank { "Viral DNA'yı baz al." }}
-KULLANICI ODAĞI: ${customQuery.ifBlank { "Genel global viral tarama" }}
+KULLANICININ VİRAL DNA'SI:
+${config.viralDna}
 
-CANLI ÇEKİLEN GERÇEK VİDEOLAR:
+SEÇİLEN BÖLGE: ${scope.label} ($scopeInstruction)
+ÖZEL KONU İSTEĞİ: ${customQuery.ifBlank { "Kullanıcının tutan videolarına en çok benzeyenleri eşleştir" }}
+
+CANLI ÇEKİLEN GERÇEK BENZER VİDEOLAR:
 $viralDataBlock
 
-CANLI ÇEKİLEN GLOBAL WEB TRENDLERİ:
+CANLI ÇEKİLEN WEB TRENDLERİ:
 $webDataBlock
 
-ZORUNLU KURALLAR:
-1. Asla uydurma link veya uydurma izlenme yazma; 'sourceUrl', 'realViews' ve 'realLikes' alanlarını yukarıdaki gerçek kaynaktan birebir al.
-2. Her 'script' (Türkçe çekim metni) TAM 25 ile 42 kelime arasında olmalı (10-15 saniye).
-3. Doğal, samimi Türkçe konuşma dili yaz; fal/kehanet iddiası veya canlı yayın daveti koyma.
-4. SADECE geçerli bir JSON dizisi (array) döndür:
+GÖREVİN:
+Kullanıcının tarzına ve tutan videolarına EN ÇOK BENZEYEN 4 gerçek kaynağı seç. Her biri için:
+1. 'matchedMyVideo': Kullanıcının hangi videosuna / tarzına neden çok benzediğini 1 net cümlede söyle ("Senin X videona çok benziyor çünkü...").
+2. 'regionTag', 'sourceUrl', 'realViews', 'realLikes' alanlarını yukarıdaki GERÇEK veriden birebir koru (asla uydurma link/rakam yazma).
+3. Sıradan değil, OLAĞANÜSTÜ kalitede 3 FARKLI 10-15 saniyelik (her biri TAM 25-42 kelime) doğal konuşma Türkçesi metin yaz:
+   - 'script' (Vurucu Kanca): İlk 2 saniyede sert ve net tokat gibi giren, kaydırmayı anında durduran versiyon.
+   - 'scriptMystery' (Merak & Gizem): Son kelimeye kadar merakı tırmandırıp videoyu başa sardıran (loop) versiyon.
+   - 'scriptSave' (Kaydet & Paylaş): "Bunu unutmayayım / arkadaşıma atayım" dedirten pratik ve çarpıcı versiyon.
+4. Kesin gelecek kehaneti, fal iddiası veya canlı yayın/jeton daveti YAZMA. Doğal konuşma dili kullan.
+
+SADECE geçerli bir JSON dizisi (array) döndür:
 [
   {
-    "sourceConcept": "Orijinal gerçek videonun/trendin net özeti",
-    "whyViral": "Gerçek rakamlarla neden patladı ve bu hesapta nasıl tutar",
+    "matchedMyVideo": "Senin ... videona çok benziyor, aynı psikolojik merakı tetikliyor",
+    "regionTag": "TÜRKİYE veya GLOBAL",
+    "sourceConcept": "Bulunan gerçek viral videonun kısa özeti",
+    "whyViral": "Gerçek izlenmeleriyle neden patladı (1-2 net cümle)",
     "sourceUrl": "Yukarıdaki gerçek URL",
-    "realViews": 1250000,
-    "realLikes": 85000,
-    "coverText": "EKRAN BAŞLIĞI 3-4 KELİME",
-    "hook": "0-2 sn Türkçe kanca",
-    "script": "25-42 kelimelik doğal Türkçe çekim metni",
-    "loopNote": "Başa saran loop veya ani bitiş notu",
-    "pinnedComment": "Yorum tetikleyen kısa sabit yorum"
+    "realViews": 450000,
+    "realLikes": 32000,
+    "coverText": "EKRANA YAZILACAK 3-4 KELİME",
+    "hook": "0-2 sn ana kanca",
+    "script": "25-42 kelimelik Vurucu Kanca metni",
+    "scriptMystery": "25-42 kelimelik Merak & Gizem loop metni",
+    "scriptSave": "25-42 kelimelik Kaydet & Paylaş metni",
+    "loopNote": "Başa saran bitiş veya kurgu notu",
+    "pinnedComment": "Yorum patlatan kısa sabit yorum"
   }
 ]
         """.trimIndent()
 
         val aiRes = callAi(config, prompt)
         if (aiRes.isFailure) {
-            // Yapay zeka kotası dolsa bile çekilen GERÇEK videoları kullanıcıya göster!
-            val fallbackHits = topVirals.take(4).mapIndexed { idx, v ->
+            val fallbackHits = selectedTwins.take(4).mapIndexed { idx, v ->
                 GlobalHit(
                     id = "gh_real_${System.currentTimeMillis()}_$idx",
-                    sourceConcept = v.title.take(110).ifBlank { "Global $platform Viral Videosu" },
-                    whyViral = "Canlı çekildi (${MetricsCalculator.formatCompact(v.views)} izlenme, ${MetricsCalculator.formatCompact(v.likes)} beğeni). AI metin üreticisi şu an meşgul, orijinal videoyu açıp inceleyebilirsin.",
-                    coverText = "GERÇEK GLOBAL VİRAL",
+                    matchedMyVideo = myWinners.firstOrNull()?.let { "Referans videon: ${it.title.take(65)}" } ?: "Profil tarzına benzer canlı video",
+                    regionTag = v.region.ifBlank { if (scope == TwinScope.TURKEY) "TÜRKİYE" else "GLOBAL" },
+                    sourceConcept = v.title.take(110).ifBlank { "Gerçek Viral Video" },
+                    whyViral = "Canlı çekildi (${MetricsCalculator.formatCompact(v.views)} izlenme, ${MetricsCalculator.formatCompact(v.likes)} beğeni). AI metin üreticisi şu an meşgul; orijinal videoyu açıp inceleyebilirsin.",
+                    coverText = "GERÇEK VİRAL İKİZ",
                     hook = v.title.take(70),
                     script = v.title.take(260).ifBlank { "Orijinal videoyu incelemek için aşağıdaki butona dokun." },
-                    loopNote = "Orijinal videonun ilk 2 saniyesini referans al.",
+                    loopNote = "İlk 2 saniyedeki giriş temposunu incele.",
                     pinnedComment = "",
                     sourceUrl = v.url,
                     realViews = v.views,
@@ -332,14 +417,99 @@ ZORUNLU KURALLAR:
                 )
             }
             if (fallbackHits.isNotEmpty()) return@withContext Result.success(fallbackHits)
-            return@withContext Result.failure(aiRes.exceptionOrNull() ?: Exception("Global uyarlama başarısız."))
+            return@withContext Result.failure(aiRes.exceptionOrNull() ?: Exception("Viral ikiz uyarlaması başarısız."))
         }
 
-        val hits = parseGlobalHitsJson(aiRes.getOrNull().orEmpty(), topVirals, webTrends)
+        val hits = parseGlobalHitsJson(aiRes.getOrNull().orEmpty(), selectedTwins, webTrends, scope)
         if (hits.isEmpty()) {
-            Result.failure(Exception("Global sonuçlar ayrıştırılamadı, tekrar dene."))
+            Result.failure(Exception("Sonuçlar ayrıştırılamadı, tekrar dene."))
         } else {
             Result.success(hits)
+        }
+    }
+
+    private suspend fun buildTwinSearchPlan(
+        config: BrainConfig,
+        customQuery: String,
+        myWinners: List<ScrapedVideo>
+    ): TwinSearchPlan {
+        val defaultTrTags = listOf("rituel", "enerji", "burclar")
+        val defaultGlTags = listOf("manifestation", "numerology", "spirituality")
+
+        if (customQuery.isNotBlank()) {
+            val userTags = toHashtags(customQuery)
+            val planPrompt = """
+Aşağıdaki kısa video konusunu hem Türkiye'de hem dünyada TikTok/Reels araması yapmak için çevir.
+KONU: $customQuery
+SADECE şu JSON objesini döndür:
+{"trTags":["etiket1","etiket2"],"trQuery":"kısa türkçe arama","globalTags":["englishTag1","englishTag2"],"globalQuery":"short english viral query"}
+            """.trimIndent()
+            val r = callAi(config, planPrompt).getOrNull().orEmpty()
+            return parsePlanJson(
+                raw = r,
+                fallbackTrTags = userTags.ifEmpty { defaultTrTags },
+                fallbackTrQ = customQuery,
+                fallbackGlTags = userTags.ifEmpty { defaultGlTags },
+                fallbackGlQ = customQuery
+            )
+        }
+
+        if (myWinners.isEmpty()) {
+            return TwinSearchPlan(
+                trTags = defaultTrTags,
+                trQuery = "enerji ritüel burç psikoloji",
+                globalTags = defaultGlTags,
+                globalQuery = "manifestation energy ritual numerology"
+            )
+        }
+
+        val titles = myWinners.joinToString(" | ") { it.title.replace("\n", " ").take(100) }
+        val planPrompt = """
+Aşağıdaki kullanıcının en çok izlenen videolarının ana konusunu çıkar ve bu videolara EN ÇOK BENZEYEN videoları bulmak için hem Türkçe hem İngilizce (Global) 2'şer TikTok/Reels etiketi ve kısa arama cümlesi üret.
+TUTAN VİDEOLAR: $titles
+SADECE şu JSON objesini döndür (etiketlerde # ve Türkçe karakter olmasın):
+{"trTags":["etiket1","etiket2"],"trQuery":"kısa türkçe arama","globalTags":["englishTag1","englishTag2"],"globalQuery":"short english search"}
+        """.trimIndent()
+
+        val raw = callAi(config, planPrompt).getOrNull().orEmpty()
+        return parsePlanJson(
+            raw = raw,
+            fallbackTrTags = defaultTrTags,
+            fallbackTrQ = "enerji ritüel burç psikoloji",
+            fallbackGlTags = defaultGlTags,
+            fallbackGlQ = "manifestation numerology energy ritual"
+        )
+    }
+
+    private fun parsePlanJson(
+        raw: String,
+        fallbackTrTags: List<String>,
+        fallbackTrQ: String,
+        fallbackGlTags: List<String>,
+        fallbackGlQ: String
+    ): TwinSearchPlan {
+        return try {
+            val s = raw.indexOf('{')
+            val e = raw.lastIndexOf('}')
+            if (s == -1 || e <= s) return TwinSearchPlan(fallbackTrTags, fallbackTrQ, fallbackGlTags, fallbackGlQ)
+            val o = JSONObject(raw.substring(s, e + 1))
+            fun readTags(key: String, fb: List<String>): List<String> {
+                val arr = o.optJSONArray(key) ?: return fb
+                val out = mutableListOf<String>()
+                for (i in 0 until arr.length()) {
+                    val cleaned = toHashtags(arr.optString(i, "")).firstOrNull()
+                    if (!cleaned.isNullOrBlank()) out.add(cleaned)
+                }
+                return out.take(2).ifEmpty { fb }
+            }
+            TwinSearchPlan(
+                trTags = readTags("trTags", fallbackTrTags),
+                trQuery = o.optString("trQuery", fallbackTrQ).ifBlank { fallbackTrQ },
+                globalTags = readTags("globalTags", fallbackGlTags),
+                globalQuery = o.optString("globalQuery", fallbackGlQ).ifBlank { fallbackGlQ }
+            )
+        } catch (_: Exception) {
+            TwinSearchPlan(fallbackTrTags, fallbackTrQ, fallbackGlTags, fallbackGlQ)
         }
     }
 
@@ -363,9 +533,9 @@ ZORUNLU KURALLAR:
             val low = rep.videos.lastOrNull()
             val realTag = if (rep.isRealData) "GERÇEK APIFY VERİSİ" else "EKRAN GÖRÜNTÜSÜ/MANUEL"
             val vidDetail = if (top != null && low != null) {
-                " | En yüksek video: ${top.views} izlenme ('${top.title.take(55)}') | En düşük: ${low.views} izlenme ('${low.title.take(55)}')"
+                " | En yüksek: ${top.views} izlenme ('${top.title.take(55)}') | En düşük: ${low.views} izlenme ('${low.title.take(55)}')"
             } else ""
-            return "$label ($realTag, ${handle.ifBlank { rep.handle }}): Takipçi ${rep.followers}, Ort. İzlenme ${rep.avgViews}, Skor ${rep.viralScore}/100, ER %${String.format(Locale.US, "%.1f", rep.engagementRate)}$vidDetail"
+            return "$label ($realTag, ${handle.ifBlank { rep.handle }}): Takipçi ${rep.followers}, Medyan ${rep.medianViews}, Ort. ${rep.avgViews}, Skor ${rep.viralScore}/100, Beğeni %${String.format(Locale.US, "%.1f", rep.likeRate)}, Kaydetme %${String.format(Locale.US, "%.1f", rep.saveRate)}$vidDetail"
         }
 
         val historyBlock = history.takeLast(12).joinToString("\n") { m ->
@@ -529,7 +699,7 @@ Referans video: ${refScript.ifBlank { "12 saniyelik şaşırtıcı tespit videos
 
         val tavilyKey = config.tavilyKey.trim()
         if (tavilyKey.length > 10) {
-            val tRes = searchTavily(tavilyKey, "tiktok viral trend")
+            val tRes = searchTavily(tavilyKey, "tiktok viral trend", "GLOBAL")
             statusParts.add(if (tRes.isSuccess) "Tavily: AKTİF" else "Tavily HATA")
         } else {
             statusParts.add("Tavily: GİRİLMEDİ")
@@ -555,7 +725,7 @@ Referans video: ${refScript.ifBlank { "12 saniyelik şaşırtıcı tespit videos
     private fun scrapeTikTokProfileApify(token: String, username: String): Result<ProfileScrapeBundle> {
         val payload = JSONObject()
             .put("profiles", JSONArray().put(username))
-            .put("resultsPerPage", 12)
+            .put("resultsPerPage", 15)
             .put("shouldDownloadVideos", false)
             .put("shouldDownloadCovers", false)
 
@@ -620,9 +790,7 @@ Referans video: ${refScript.ifBlank { "12 saniyelik şaşırtıcı tespit videos
     }
 
     private fun scrapeInstagramProfileApify(token: String, username: String): Result<ProfileScrapeBundle> {
-        val profilePayload = JSONObject()
-            .put("usernames", JSONArray().put(username))
-
+        val profilePayload = JSONObject().put("usernames", JSONArray().put(username))
         val (code, body) = postApifySync(token, "apify~instagram-profile-scraper", profilePayload)
         if (code in 200..299 && body.trim().startsWith("[")) {
             val arr = JSONArray(body)
@@ -642,7 +810,6 @@ Referans video: ${refScript.ifBlank { "12 saniyelik şaşırtıcı tespit videos
                             val url = p.optString("url", "").ifBlank { "https://www.instagram.com/$username/" }
                             val caption = p.optString("caption", "").trim()
                             val date = p.optString("timestamp", "").take(10)
-
                             list.add(
                                 ScrapedVideo(
                                     title = caption.ifBlank { "Instagram Gönderi #${i + 1}" },
@@ -660,18 +827,15 @@ Referans video: ${refScript.ifBlank { "12 saniyelik şaşırtıcı tespit videos
                             )
                         }
                     }
-                    if (list.isNotEmpty()) {
-                        return Result.success(ProfileScrapeBundle(followers, list))
-                    }
+                    if (list.isNotEmpty()) return Result.success(ProfileScrapeBundle(followers, list))
                 }
             }
         }
 
-        // Yedek aktör: apify~instagram-scraper
         val postsPayload = JSONObject()
             .put("directUrls", JSONArray().put("https://www.instagram.com/$username/"))
             .put("resultsType", "posts")
-            .put("resultsLimit", 12)
+            .put("resultsLimit", 15)
         val (code2, body2) = postApifySync(token, "apify~instagram-scraper", postsPayload)
         if (code2 in 200..299 && body2.trim().startsWith("[")) {
             val arr = JSONArray(body2)
@@ -707,28 +871,23 @@ Referans video: ${refScript.ifBlank { "12 saniyelik şaşırtıcı tespit videos
         return Result.failure(Exception("Apify Instagram ($code/$code2): @$username herkese açık gönderileri çekilemedi."))
     }
 
-    private fun scrapeGlobalTikTokApify(token: String, customQuery: String): Result<List<ScrapedVideo>> {
+    private fun scrapeRegionTikTokApify(
+        token: String,
+        tags: List<String>,
+        queryText: String,
+        limit: Int,
+        regionLabel: String
+    ): Result<List<ScrapedVideo>> {
         val payload = JSONObject()
-            .put("resultsPerPage", 12)
+            .put("resultsPerPage", limit)
             .put("shouldDownloadVideos", false)
             .put("shouldDownloadCovers", false)
 
-        if (customQuery.isBlank()) {
-            payload.put(
-                "hashtags",
-                JSONArray()
-                    .put("manifestation")
-                    .put("numerology")
-                    .put("spirituality")
-            )
-        } else {
-            val tags = toHashtags(customQuery)
-            if (tags.isNotEmpty()) {
-                val arr = JSONArray()
-                tags.take(2).forEach { arr.put(it) }
-                payload.put("hashtags", arr)
-            }
-            payload.put("searchQueries", JSONArray().put(customQuery.trim()))
+        if (tags.isNotEmpty()) {
+            payload.put("hashtags", JSONArray().apply { tags.take(2).forEach { put(it) } })
+        }
+        if (queryText.isNotBlank()) {
+            payload.put("searchQueries", JSONArray().put(queryText.trim()))
         }
 
         val (code, body) = postApifySync(token, "clockworks~tiktok-scraper", payload)
@@ -749,7 +908,7 @@ Referans video: ${refScript.ifBlank { "12 saniyelik şaşırtıcı tespit videos
                 if (url.isBlank() && text.isBlank()) continue
                 list.add(
                     ScrapedVideo(
-                        title = text.ifBlank { "Global TikTok Viral" },
+                        title = text.ifBlank { "$regionLabel TikTok Viral" },
                         url = url,
                         views = views,
                         likes = likes,
@@ -759,20 +918,26 @@ Referans video: ${refScript.ifBlank { "12 saniyelik şaşırtıcı tespit videos
                         durationSec = duration,
                         engagementRate = MetricsCalculator.videoEngagement("TikTok", 0L, views, likes, comments, shares, saves),
                         postedAt = o.optString("createTimeISO", "").take(10),
-                        author = author
+                        author = author,
+                        region = regionLabel
                     )
                 )
             }
             return Result.success(list)
         }
-        return Result.failure(Exception("Apify Global TikTok ($code): ${extractError(body).take(120)}"))
+        return Result.failure(Exception("Apify $regionLabel TikTok ($code): ${extractError(body).take(100)}"))
     }
 
-    private fun scrapeGlobalInstagramApify(token: String, customQuery: String): Result<List<ScrapedVideo>> {
-        val tags = if (customQuery.isBlank()) listOf("manifestation", "spirituality") else toHashtags(customQuery).ifEmpty { listOf("manifestation") }
+    private fun scrapeRegionInstagramApify(
+        token: String,
+        tags: List<String>,
+        limit: Int,
+        regionLabel: String
+    ): Result<List<ScrapedVideo>> {
+        val safeTags = tags.take(2).ifEmpty { listOf("manifestation") }
         val payload = JSONObject()
-            .put("hashtags", JSONArray().apply { tags.take(2).forEach { put(it) } })
-            .put("resultsLimit", 12)
+            .put("hashtags", JSONArray().apply { safeTags.forEach { put(it) } })
+            .put("resultsLimit", limit)
 
         val (code, body) = postApifySync(token, "apify~instagram-hashtag-scraper", payload)
         if (code in 200..299 && body.trim().startsWith("[")) {
@@ -788,7 +953,7 @@ Referans video: ${refScript.ifBlank { "12 saniyelik şaşırtıcı tespit videos
                 if (url.isBlank() && caption.isBlank()) continue
                 list.add(
                     ScrapedVideo(
-                        title = caption.ifBlank { "Global Instagram Viral" },
+                        title = caption.ifBlank { "$regionLabel Instagram Viral" },
                         url = url,
                         views = views,
                         likes = likes,
@@ -798,16 +963,17 @@ Referans video: ${refScript.ifBlank { "12 saniyelik şaşırtıcı tespit videos
                         durationSec = p.optDouble("videoDuration", 0.0).toInt().coerceAtLeast(0),
                         engagementRate = MetricsCalculator.videoEngagement("Instagram", 0L, views, likes, comments, 0L, 0L),
                         postedAt = p.optString("timestamp", "").take(10),
-                        author = p.optString("ownerUsername", "")
+                        author = p.optString("ownerUsername", ""),
+                        region = regionLabel
                     )
                 )
             }
             return Result.success(list)
         }
-        return Result.failure(Exception("Apify Global IG ($code): ${extractError(body).take(120)}"))
+        return Result.failure(Exception("Apify $regionLabel IG ($code): ${extractError(body).take(100)}"))
     }
 
-    private fun searchTavily(apiKey: String, query: String): Result<List<TavilySnippet>> {
+    private fun searchTavily(apiKey: String, query: String, regionLabel: String): Result<List<TavilySnippet>> {
         return try {
             val url = URL("https://api.tavily.com/search")
             val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -821,8 +987,8 @@ Referans video: ${refScript.ifBlank { "12 saniyelik şaşırtıcı tespit videos
                 .put("api_key", apiKey)
                 .put("query", query)
                 .put("search_depth", "basic")
-                .put("max_results", 6)
-                .put("days", 7)
+                .put("max_results", 5)
+                .put("days", 14)
                 .put("include_answer", false)
 
             conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
@@ -841,7 +1007,8 @@ Referans video: ${refScript.ifBlank { "12 saniyelik şaşırtıcı tespit videos
                             TavilySnippet(
                                 title = r.optString("title", "").trim(),
                                 url = r.optString("url", "").trim(),
-                                content = r.optString("content", "").trim()
+                                content = r.optString("content", "").trim(),
+                                region = regionLabel
                             )
                         )
                     }
@@ -1159,6 +1326,7 @@ Referans video: ${refScript.ifBlank { "12 saniyelik şaşırtıcı tespit videos
                 aiRetention = o.optInt("retentionScore", 0),
                 aiGrowth = o.optInt("growthScore", 0)
             )
+            val safeV = avgViews.coerceAtLeast(1L).toDouble()
             XrayReport(
                 platform = platform,
                 handle = handle,
@@ -1169,9 +1337,13 @@ Referans video: ${refScript.ifBlank { "12 saniyelik şaşırtıcı tespit videos
                 nextAction = o.optString("nextAction", "").trim(),
                 followers = followers,
                 avgViews = avgViews,
+                medianViews = avgViews,
                 avgLikes = avgLikes,
                 avgComments = avgComments,
                 avgSaves = avgSaves,
+                likeRate = if (avgViews > 0) avgLikes * 100.0 / safeV else 0.0,
+                commentRate = if (avgViews > 0) avgComments * 100.0 / safeV else 0.0,
+                saveRate = if (avgViews > 0) avgSaves * 100.0 / safeV else 0.0,
                 engagementRate = calc.engagementRate,
                 viewToFollowerRatio = calc.viewToFollowerRatio,
                 viralScore = calc.viralScore,
@@ -1190,7 +1362,8 @@ Referans video: ${refScript.ifBlank { "12 saniyelik şaşırtıcı tespit videos
     private fun parseGlobalHitsJson(
         raw: String,
         scrapedVirals: List<ScrapedVideo>,
-        webTrends: List<TavilySnippet>
+        webTrends: List<TavilySnippet>,
+        scope: TwinScope
     ): List<GlobalHit> {
         return try {
             val start = raw.indexOf('[')
@@ -1209,14 +1382,30 @@ Referans video: ${refScript.ifBlank { "12 saniyelik şaşırtıcı tespit videos
                     .ifBlank { fallbackVideo?.url ?: fallbackWeb?.url ?: "" }
                 val views = o.optLong("realViews", 0L).let { if (it > 0) it else (fallbackVideo?.views ?: 0L) }
                 val likes = o.optLong("realLikes", 0L).let { if (it > 0) it else (fallbackVideo?.likes ?: 0L) }
+                val defaultRegion = when (scope) {
+                    TwinScope.TURKEY -> "TÜRKİYE"
+                    TwinScope.GLOBAL -> "GLOBAL"
+                    TwinScope.ALL -> fallbackVideo?.region?.ifBlank { fallbackWeb?.region ?: "GLOBAL" } ?: "GLOBAL"
+                }
+                val region = o.optString("regionTag", "").trim().uppercase(Locale.ROOT).let {
+                    when {
+                        it.contains("TÜRK") || it.contains("TURK") || it == "TR" -> "TÜRKİYE"
+                        it.contains("GLOB") -> "GLOBAL"
+                        else -> defaultRegion
+                    }
+                }
                 out.add(
                     GlobalHit(
                         id = "gh_${now}_$i",
-                        sourceConcept = o.optString("sourceConcept", "Global Viral Fikir").trim(),
+                        matchedMyVideo = o.optString("matchedMyVideo", "").trim(),
+                        regionTag = region,
+                        sourceConcept = o.optString("sourceConcept", "Benzer Viral Video").trim(),
                         whyViral = o.optString("whyViral", "").trim(),
-                        coverText = o.optString("coverText", "12 SN GLOBAL").trim(),
+                        coverText = o.optString("coverText", "12 SN VİRAL").trim(),
                         hook = o.optString("hook", "").trim(),
                         script = script,
+                        scriptMystery = o.optString("scriptMystery", "").trim(),
+                        scriptSave = o.optString("scriptSave", "").trim(),
                         loopNote = o.optString("loopNote", "").trim(),
                         pinnedComment = o.optString("pinnedComment", "").trim(),
                         sourceUrl = url,
