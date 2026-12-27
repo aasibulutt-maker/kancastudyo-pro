@@ -143,7 +143,7 @@ private fun KancaStudyoApp() {
                             isAnalyzing = true
                             xrayError = null
                             val handle = if (selectedPlatform == "TikTok") config.tiktokHandle else config.instagramHandle
-                            val res = BrainEngine.analyzeProfileScreenshots(ctx, config, selectedPlatform, handle, uris, note)
+                            val res = BrainEngine.analyzeProfileRealOrVisual(ctx, config, selectedPlatform, handle, uris, note)
                             isAnalyzing = false
                             res.onSuccess { rep ->
                                 StudioStorage.saveXray(ctx, rep)
@@ -151,7 +151,7 @@ private fun KancaStudyoApp() {
                                 if (rep.dnaPatch.isNotBlank()) {
                                     updateCfg(config.copy(viralDna = rep.dnaPatch))
                                 }
-                                Toast.makeText(ctx, "$selectedPlatform röntgeni hazır!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(ctx, "$selectedPlatform gerçek verileri hazır!", Toast.LENGTH_SHORT).show()
                             }.onFailure { err ->
                                 xrayError = err.message ?: "Röntgen çıkarılamadı."
                             }
@@ -170,9 +170,9 @@ private fun KancaStudyoApp() {
                             res.onSuccess { hits ->
                                 globalHits = hits
                                 StudioStorage.saveGlobalHits(ctx, hits)
-                                Toast.makeText(ctx, "${hits.size} global viral fikir hazır!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(ctx, "${hits.size} gerçek global viral bulundu!", Toast.LENGTH_SHORT).show()
                             }.onFailure { err ->
-                                xrayError = err.message ?: "Global av başarısız."
+                                xrayError = err.message ?: "Global tarama başarısız."
                             }
                         }
                     },
@@ -307,7 +307,7 @@ private fun KancaStudyoApp() {
                             val res = BrainEngine.testConnection(config)
                             isTesting = false
                             testStatus = res.fold(
-                                onSuccess = { "Bağlantı Başarılı: $it" },
+                                onSuccess = { it },
                                 onFailure = { "Hata: ${it.message}" }
                             )
                         }
