@@ -54,6 +54,7 @@ private fun KancaStudyoApp() {
 
     var currentTab by remember { mutableStateOf(0) }
     var selectedPlatform by remember { mutableStateOf("TikTok") }
+    var selectedScope by remember { mutableStateOf(TwinScope.ALL) }
     var selectedCategory by remember { mutableStateOf(StudioCategory.HAVAS) }
 
     var config by remember { mutableStateOf(StudioStorage.loadConfig(ctx)) }
@@ -131,6 +132,8 @@ private fun KancaStudyoApp() {
                     config = config,
                     selectedPlatform = selectedPlatform,
                     onSelectPlatform = { selectedPlatform = it; xrayError = null },
+                    selectedScope = selectedScope,
+                    onSelectScope = { selectedScope = it },
                     currentReport = activeReport,
                     globalHits = globalHits,
                     isAnalyzing = isAnalyzing,
@@ -161,25 +164,32 @@ private fun KancaStudyoApp() {
                         StudioStorage.saveXray(ctx, rep)
                         if (selectedPlatform == "TikTok") tiktokXray = rep else instagramXray = rep
                     },
-                    onHuntGlobal = { q ->
+                    onHuntGlobal = { q, scopeChoice, seedVid ->
                         scope.launch {
                             isHunting = true
                             xrayError = null
-                            val res = BrainEngine.huntGlobalVirals(config, selectedPlatform, q, activeReport?.summary.orEmpty())
+                            val res = BrainEngine.huntViralTwins(
+                                config = config,
+                                platform = selectedPlatform,
+                                scope = scopeChoice,
+                                customQuery = q,
+                                myReport = activeReport,
+                                seedVideo = seedVid
+                            )
                             isHunting = false
                             res.onSuccess { hits ->
                                 globalHits = hits
                                 StudioStorage.saveGlobalHits(ctx, hits)
-                                Toast.makeText(ctx, "${hits.size} gerçek global viral bulundu!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(ctx, "${hits.size} benzer viral ikiz hazır!", Toast.LENGTH_SHORT).show()
                             }.onFailure { err ->
-                                xrayError = err.message ?: "Global tarama başarısız."
+                                xrayError = err.message ?: "Viral ikiz taraması başarısız."
                             }
                         }
                     },
-                    onSaveGlobalHitToStudio = { hit ->
-                        updateCards(listOf(hit.toScriptCard()) + cards)
+                    onSaveGlobalHitToStudio = { hit, chosenScript ->
+                        updateCards(listOf(hit.toScriptCard(chosenScript)) + cards)
                         selectedCategory = StudioCategory.GLOBAL
-                        Toast.makeText(ctx, "Stüdyo → Global bölümüne kaydedildi!", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(ctx, "Seçili metin Stüdyo → Global bölümüne kaydedildi!", Toast.LENGTH_SHORT).show()
                     },
                     onCloneLink = { input ->
                         scope.launch {
